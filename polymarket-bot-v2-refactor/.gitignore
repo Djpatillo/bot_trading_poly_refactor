@@ -1,0 +1,23 @@
+# Dependencias
+node_modules/
+
+# Archivos de entorno y claves
+.env
+.env.local
+
+# Base de datos local (Data Lake)
+*.sqlite
+*.sqlite3
+*.db
+
+# Logs y builds
+dist/
+build/
+*.log
+
+# Archivos de configuración de agentes de IA
+CLAUDE.md
+
+# Archivos de uso de APIs (runtime)
+*.usage.json
+.theoddsapi_usage.json
