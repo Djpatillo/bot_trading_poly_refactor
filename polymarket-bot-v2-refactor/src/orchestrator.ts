@@ -213,21 +213,49 @@ export async function runOrchestratorCycle(targetSport?: SportConfig, targetEven
                             : (polyPayload.clobTokenIds || []);
                     } catch (e) { }
 
-                    const homeIndex = polyOutcomes.findIndex((o: string) => fuzzyMatchTeam(home, o, sport.marketType));
-                    const awayIndex = polyOutcomes.findIndex((o: string) => fuzzyMatchTeam(away, o, sport.marketType));
-
-                    if (homeIndex === -1 && awayIndex === -1) {
-                        console.log(`   ⚠️ No se pudo emparejar outcomes. Saltando.`);
-                        continue;
-                    }
-
-                    // Preparar targets de evaluación
                     const evaluationTargets: { name: string; prob: number; tokenId: string; outcome: 'home' | 'away' | 'draw' }[] = [];
-                    if (homeIndex !== -1) {
-                        evaluationTargets.push({ name: home, prob: realProbs.homeProb, tokenId: polyTokens[homeIndex], outcome: 'home' });
-                    }
-                    if (awayIndex !== -1) {
-                        evaluationTargets.push({ name: away, prob: realProbs.awayProb, tokenId: polyTokens[awayIndex], outcome: 'away' });
+
+                    // Detectar si el mercado usa outcomes binarios Yes/No (típico en fútbol Polymarket)
+                    const outcomesLower = polyOutcomes.map((o: string) => o.toLowerCase());
+                    const isBinaryMarket = polyOutcomes.length === 2 &&
+                        outcomesLower.includes('yes') && outcomesLower.includes('no');
+
+                    if (isBinaryMarket) {
+                        // Mercado binario: YES = el equipo que gana según el enunciado de la pregunta.
+                        // NO = ambiguo (incluye empate + victoria rival) → no evaluable matemáticamente.
+                        // Determinamos qué equipo es YES buscando cuál aparece primero en la pregunta.
+                        const yesTokenIndex = outcomesLower.indexOf('yes');
+                        const questionLower = (polyMarket.question || '').toLowerCase();
+                        const homeLastWord = home.split(' ').pop()!.toLowerCase();
+                        const awayLastWord = away.split(' ').pop()!.toLowerCase();
+                        const homePos = questionLower.indexOf(homeLastWord);
+                        const awayPos = questionLower.indexOf(awayLastWord);
+
+                        if (homePos !== -1 && (awayPos === -1 || homePos < awayPos)) {
+                            console.log(`   📌 [Binario] YES → ${home}`);
+                            evaluationTargets.push({ name: home, prob: realProbs.homeProb, tokenId: polyTokens[yesTokenIndex], outcome: 'home' });
+                        } else if (awayPos !== -1) {
+                            console.log(`   📌 [Binario] YES → ${away}`);
+                            evaluationTargets.push({ name: away, prob: realProbs.awayProb, tokenId: polyTokens[yesTokenIndex], outcome: 'away' });
+                        } else {
+                            console.log(`   ⚠️ Mercado binario: no se puede determinar qué equipo es YES. Saltando.`);
+                            continue;
+                        }
+                    } else {
+                        // Mercado con nombres de equipo como outcomes (típico en NBA Polymarket)
+                        const homeIndex = polyOutcomes.findIndex((o: string) => fuzzyMatchTeam(home, o, sport.marketType));
+                        const awayIndex = polyOutcomes.findIndex((o: string) => fuzzyMatchTeam(away, o, sport.marketType));
+
+                        if (homeIndex === -1 && awayIndex === -1) {
+                            console.log(`   ⚠️ No se pudo emparejar outcomes. Saltando.`);
+                            continue;
+                        }
+                        if (homeIndex !== -1) {
+                            evaluationTargets.push({ name: home, prob: realProbs.homeProb, tokenId: polyTokens[homeIndex], outcome: 'home' });
+                        }
+                        if (awayIndex !== -1) {
+                            evaluationTargets.push({ name: away, prob: realProbs.awayProb, tokenId: polyTokens[awayIndex], outcome: 'away' });
+                        }
                     }
 
                     // Persistir mercado en DB
