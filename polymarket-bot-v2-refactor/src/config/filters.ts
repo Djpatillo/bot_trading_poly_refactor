@@ -1,11 +1,66 @@
 /**
  * FILTROS DE CALIDAD - v2.0
- * 
+ *
  * Estos filtros corrigen los errores identificados en el diagnóstico forense:
  * - 0% win rate causado por apostar a underdogs extremos
  * - Average Down multiplicando pérdidas
  * - Edges microscópicos que el spread se comía
  */
+
+// ============================================
+// CONFIGURACIÓN MULTI-DEPORTE
+// ============================================
+
+export interface SportConfig {
+  /** Nombre legible del deporte/liga */
+  name: string;
+  /** Clave de deporte para The Odds API */
+  apiKey: string;
+  /** Slug de tag en Polymarket Gamma */
+  gammaSlug: string;
+  /** 'h2h' = 2 outcomes (NBA, NHL, UFC) | '1x2' = 3 outcomes (fútbol) */
+  marketType: 'h2h' | '1x2';
+  /** Si false, el orquestador ignora este deporte */
+  enabled: boolean;
+}
+
+export const SPORTS_CONFIG: SportConfig[] = [
+  {
+    name: 'NBA',
+    apiKey: 'basketball_nba',
+    gammaSlug: 'nba',
+    marketType: 'h2h',
+    enabled: true,
+  },
+  {
+    name: 'EPL',
+    apiKey: 'soccer_epl',
+    gammaSlug: 'soccer',
+    marketType: '1x2',
+    enabled: true,
+  },
+  {
+    name: 'LA_LIGA',
+    apiKey: 'soccer_spain_la_liga',
+    gammaSlug: 'soccer',
+    marketType: '1x2',
+    enabled: true,
+  },
+  {
+    name: 'NHL',
+    apiKey: 'icehockey_nhl',
+    gammaSlug: 'hockey',
+    marketType: 'h2h',
+    enabled: false, // Activar en Fase 2
+  },
+  {
+    name: 'UFC',
+    apiKey: 'mma_mixed_martial_arts',
+    gammaSlug: 'mma',
+    marketType: 'h2h',
+    enabled: false, // Activar en Fase 2
+  },
+];
 
 export const QUALITY_FILTERS = {
   // ============================================
@@ -66,8 +121,8 @@ export const QUALITY_FILTERS = {
   /** Solo operar pre-match (ya implementado en v1) */
   onlyPreMatch: true,
   
-  /** Horas mínimas antes del evento */
-  minHoursBeforeEvent: 1,
+  /** Minutos mínimos antes del evento (guard anti-live-trading) */
+  minHoursBeforeEvent: 0.08, // ~5 minutos — solo bloquea ejecuciones en vivo
 };
 
 // ============================================

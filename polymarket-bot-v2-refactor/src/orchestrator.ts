@@ -15,7 +15,14 @@ import { fetchOddsWithFallback, calculateVigFreeProbabilities, normalizeTeamName
 import { initClobClient, getAndLogOrderbook, executeMarketOrder } from './api/clob';
 import { Side } from '@polymarket/clob-client';
 import { calculateKelly, analyzeAndPersistSignal } from './core/analyzer';
-import { QUALITY_FILTERS, KELLY_CONFIG, passesQualityFilters } from './config/filters';
+import { QUALITY_FILTERS, KELLY_CONFIG, SPORTS_CONFIG, SportConfig, passesQualityFilters } from './config/filters';
+
+// Cache compartido con el Sentinel: conditionId → { oddsApiProb, commenceTime, sport }
+export const marketPriceCache: Map<string, {
+    oddsApiProb: number;
+    commenceTime: Date;
+    sport: SportConfig;
+}> = new Map();
 import { eq, and } from 'drizzle-orm';
 import { db } from './db';
 import { markets, trades } from './db/schema';
@@ -28,19 +35,34 @@ const MAX_BANKROLL = parseFloat(process.env.MAX_BANKROLL || '100');
 // FUZZY MATCHING (sin cambios, funciona bien)
 // ============================================
 
-function fuzzyMatchTeam(teamName: string, polyString: string): boolean {
+function fuzzyMatchTeam(teamName: string, polyString: string, marketType: 'h2h' | '1x2' = 'h2h'): boolean {
     const polyLower = polyString.toLowerCase();
     const teamLower = normalizeTeamName(teamName).toLowerCase();
 
-    const words = teamLower.split(' ');
-    const mascot = words[words.length - 1];
-
-    if (mascot.length > 3) {
-        const regex = new RegExp(`\\b${mascot}\\b`, 'i');
-        if (regex.test(polyLower)) return true;
-    }
-
+    // Coincidencia exacta del nombre normalizado completo
     if (polyLower.includes(teamLower)) return true;
+
+    if (marketType === 'h2h') {
+        // NBA/NHL/UFC: usar la última palabra (mascota) como identificador
+        // Ej: "Los Angeles Lakers" → "lakers"
+        const words = teamLower.split(' ');
+        const mascot = words[words.length - 1];
+        if (mascot.length > 3) {
+            const regex = new RegExp(`\\b${mascot}\\b`, 'i');
+            if (regex.test(polyLower)) return true;
+        }
+    } else {
+        // Fútbol 1x2: los nombres son compuestos ("Real Madrid", "Manchester City")
+        // Buscar coincidencia con la palabra más distintiva (generalmente la última o la primera)
+        const words = teamLower.split(' ').filter(w => w.length > 3);
+        for (const word of words) {
+            // Excluir palabras genéricas que causarían falsos positivos
+            const genericWords = ['real', 'city', 'united', 'athletic', 'club', 'deportivo', 'sporting'];
+            if (genericWords.includes(word)) continue;
+            const regex = new RegExp(`\\b${word}\\b`, 'i');
+            if (regex.test(polyLower)) return true;
+        }
+    }
 
     return false;
 }
@@ -55,7 +77,7 @@ let isScanning = false;
 // CICLO PRINCIPAL
 // ============================================
 
-export async function runOrchestratorCycle(targetEventId?: string) {
+export async function runOrchestratorCycle(targetSport?: SportConfig, targetEventId?: string) {
     if (isScanning) {
         console.log(`\n⚠️ [MUTEX] Escaneo ya en progreso. Abortando.`);
         return;
@@ -74,295 +96,278 @@ export async function runOrchestratorCycle(targetEventId?: string) {
     try {
         const clobClient = await initClobClient();
 
-        // [1] Obtener cuotas de Pinnacle via The Odds API
-        console.log(`[1] Obteniendo cuotas de Pinnacle (The Odds API)...`);
-        const oddsData = await fetchOddsWithFallback('basketball_nba');
-        
-        if (!oddsData || !Array.isArray(oddsData) || oddsData.length === 0) {
-            console.log(`⚠️ The Odds API no retornó datos.`);
-            return;
-        }
-        console.log(`   ✅ ${oddsData.length} eventos obtenidos`);
-
-        // [2] Obtener mercados de Polymarket via Gamma
-        console.log(`\n[2] Obteniendo mercados de Polymarket (Gamma API)...`);
+        // [1] Obtener mercados de Polymarket via Gamma (una sola vez para todos los deportes)
+        console.log(`[1] Obteniendo mercados de Polymarket (Gamma API)...`);
         const gammaMarkets = await fetchActiveSportsMarkets();
-        console.log(`   ✅ ${gammaMarkets.length} mercados activos`);
+        console.log(`   ✅ ${gammaMarkets.length} mercados activos\n`);
 
-        // [3] Fuzzy matching y análisis
-        console.log(`\n[3] Buscando ineficiencias...\n`);
-        
         let matchesFound = 0;
         let signalsGenerated = 0;
         let tradesExecuted = 0;
 
-        for (const event of oddsData) {
-            if (targetEventId && event.id !== targetEventId) continue;
+        // [2] Iterar sobre deportes activos (o solo el deporte objetivo si se especifica)
+        const activeSports = targetSport
+            ? [targetSport]
+            : SPORTS_CONFIG.filter(s => s.enabled);
+        console.log(`[2] Deportes a escanear: ${activeSports.map(s => s.name).join(', ')}\n`);
 
-            const home = event.home_team;
-            const away = event.away_team;
+        for (const sport of activeSports) {
+            console.log(`${'─'.repeat(50)}`);
+            console.log(`🏟️  [${sport.name}] Obteniendo cuotas de Pinnacle...`);
 
-            // Filtro: Solo pre-match
-            const tipoffTime = new Date(event.commence_time).getTime();
-            const hoursUntilEvent = (tipoffTime - Date.now()) / (1000 * 60 * 60);
-            
-            if (tipoffTime <= Date.now()) {
-                continue; // Partido en vivo o pasado
-            }
+            const oddsData = await fetchOddsWithFallback(sport.apiKey);
 
-            if (hoursUntilEvent < QUALITY_FILTERS.minHoursBeforeEvent) {
-                console.log(`   ⏭️ ${home} vs ${away}: Muy cerca del inicio (${hoursUntilEvent.toFixed(1)}h)`);
+            if (!oddsData || !Array.isArray(oddsData) || oddsData.length === 0) {
+                console.log(`   ⚠️ Sin datos para ${sport.name}`);
                 continue;
             }
+            console.log(`   ✅ ${oddsData.length} eventos obtenidos`);
 
-            // Extraer odds del bookmaker sharp
-            const oddsInfo = extractBestOdds(event);
-            if (!oddsInfo) continue;
+            // Palabras prohibidas comunes (mercados que no son H2H de resultado final)
+            const forbiddenWords = [
+                'finals', 'playoffs', 'division', 'champion', 'worst record', 'best record',
+                'make the', 'points', '1h', '1st half', 'o/u', 'over/under', 'spread',
+                'handicap', 'over', 'under', 'mvp', 'award', 'season', 'top scorer',
+                'relegat', 'advance', 'qualify', 'total goals', 'both teams',
+            ];
 
-            const homeOutcome = oddsInfo.outcomes.find((o: any) => o.name === home);
-            const awayOutcome = oddsInfo.outcomes.find((o: any) => o.name === away);
+            // [3] Fuzzy matching y análisis para este deporte
+            for (const event of oddsData) {
+                if (targetEventId && event.id !== targetEventId) continue;
 
-            if (!homeOutcome || !awayOutcome) continue;
+                const home = event.home_team;
+                const away = event.away_team;
 
-            // Buscar match en Polymarket
-            for (const polyMarket of gammaMarkets) {
-                if (polyMarket.sport !== 'NBA') continue;
+                // Filtro: Solo pre-match
+                const eventTime = new Date(event.commence_time).getTime();
+                const hoursUntilEvent = (eventTime - Date.now()) / (1000 * 60 * 60);
 
-                const polyPayload = JSON.parse(polyMarket.json_raw);
-                const polyText = (polyMarket.question + " " + (polyPayload.title || "")).toLowerCase();
+                if (eventTime <= Date.now()) continue;
 
-                const isHomeMatch = fuzzyMatchTeam(home, polyText);
-                const isAwayMatch = fuzzyMatchTeam(away, polyText);
-
-                // Filtrar mercados no-H2H
-                const forbiddenWords = [
-                    'finals', 'playoffs', 'division', 'champion', 'worst record', 'best record',
-                    'make the', 'points', '1h', '1st half', 'o/u', 'over/under', 'spread', 
-                    'handicap', 'over', 'under', 'mvp', 'award'
-                ];
-                const isForbidden = forbiddenWords.some(word => polyText.includes(word));
-
-                if (!isHomeMatch || !isAwayMatch || isForbidden) continue;
-
-                // Doble verificación con word boundaries
-                const homeMascot = home.split(' ').pop()?.toLowerCase() || '';
-                const awayMascot = away.split(' ').pop()?.toLowerCase() || '';
-                const polyTitle = (polyPayload.title || "").toLowerCase();
-
-                if (polyTitle.length > 0) {
-                    const homeRegex = new RegExp(`\\b${homeMascot}\\b`, 'i');
-                    const awayRegex = new RegExp(`\\b${awayMascot}\\b`, 'i');
-                    if (!homeRegex.test(polyTitle) || !awayRegex.test(polyTitle)) {
-                        continue;
-                    }
-                }
-
-                matchesFound++;
-                console.log(`\n⚡ [MATCH] ${home} vs ${away}`);
-                console.log(`   Oráculo: ${oddsInfo.bookmaker} | Actualizado: ${oddsInfo.lastUpdate}`);
-
-                // Calcular probabilidades vig-free
-                const realProbs = calculateVigFreeProbabilities(homeOutcome.price, awayOutcome.price);
-                console.log(`   Overround: ${((realProbs.overround - 1) * 100).toFixed(2)}%`);
-
-                // Parsear tokens de Polymarket
-                let polyOutcomes: string[] = [];
-                let polyTokens: string[] = [];
-                try { 
-                    polyOutcomes = typeof polyPayload.outcomes === 'string' 
-                        ? JSON.parse(polyPayload.outcomes) 
-                        : (polyPayload.outcomes || []); 
-                } catch (e) { }
-                try { 
-                    polyTokens = typeof polyPayload.clobTokenIds === 'string' 
-                        ? JSON.parse(polyPayload.clobTokenIds) 
-                        : (polyPayload.clobTokenIds || []); 
-                } catch (e) { }
-
-                const homeIndex = polyOutcomes.findIndex((o: string) => fuzzyMatchTeam(home, o));
-                const awayIndex = polyOutcomes.findIndex((o: string) => fuzzyMatchTeam(away, o));
-
-                if (homeIndex === -1 && awayIndex === -1) {
-                    console.log(`   ⚠️ No se pudo emparejar outcomes. Saltando.`);
+                if (hoursUntilEvent < QUALITY_FILTERS.minHoursBeforeEvent) {
+                    console.log(`   ⏭️ ${home} vs ${away}: Muy cerca del inicio (${hoursUntilEvent.toFixed(1)}h)`);
                     continue;
                 }
 
-                // Preparar targets de evaluación
-                const evaluationTargets = [];
-                if (homeIndex !== -1) {
-                    evaluationTargets.push({
-                        name: home,
-                        prob: realProbs.homeProb,
-                        tokenId: polyTokens[homeIndex]
-                    });
-                }
-                if (awayIndex !== -1) {
-                    evaluationTargets.push({
-                        name: away,
-                        prob: realProbs.awayProb,
-                        tokenId: polyTokens[awayIndex]
-                    });
-                }
+                // Extraer odds del bookmaker sharp
+                const oddsInfo = extractBestOdds(event);
+                if (!oddsInfo) continue;
 
-                // Persistir mercado en DB
-                await db.insert(markets).values({
-                    id: polyMarket.condition_id,
-                    sport: polyMarket.sport,
-                    active: polyMarket.active,
-                    closed: polyMarket.closed,
-                    condition_id: polyMarket.condition_id,
-                    token_id_yes: polyTokens[0] || 'UNKNOWN_YES',
-                    token_id_no: polyTokens[1] || 'UNKNOWN_NO',
-                    json_raw: polyMarket.json_raw
-                }).onConflictDoNothing();
+                const homeOutcome = oddsInfo.outcomes.find((o: any) => o.name === home);
+                const awayOutcome = oddsInfo.outcomes.find((o: any) => o.name === away);
+                const drawOutcome = oddsInfo.outcomes.find((o: any) => o.name === 'Draw');
 
-                // Evaluar cada lado
-                for (const target of evaluationTargets) {
-                    console.log(`\n   🔍 Evaluando: ${target.name} (${(target.prob * 100).toFixed(1)}% prob real)`);
+                if (!homeOutcome || !awayOutcome) continue;
 
-                    // Obtener orderbook
-                    const ob = await getAndLogOrderbook(clobClient, target.tokenId, polyMarket.condition_id);
+                // Calcular probabilidades vig-free (fútbol incluye drawOdds)
+                const realProbs = calculateVigFreeProbabilities(
+                    homeOutcome.price,
+                    awayOutcome.price,
+                    sport.marketType === '1x2' && drawOutcome ? drawOutcome.price : undefined
+                );
 
-                    if (!ob) {
-                        console.log(`      ❌ Sin liquidez`);
+                // Actualizar cache para el Sentinel
+                const cacheKey = `${sport.apiKey}_${event.id}`;
+                marketPriceCache.set(cacheKey, {
+                    oddsApiProb: realProbs.homeProb,
+                    commenceTime: new Date(event.commence_time),
+                    sport,
+                });
+
+                // Buscar match en Polymarket
+                for (const polyMarket of gammaMarkets) {
+                    if (polyMarket.sport !== sport.gammaSlug) continue;
+
+                    const polyPayload = JSON.parse(polyMarket.json_raw);
+                    const polyText = (polyMarket.question + ' ' + (polyPayload.title || '')).toLowerCase();
+
+                    const isForbidden = forbiddenWords.some(word => polyText.includes(word));
+                    if (isForbidden) continue;
+
+                    const isHomeMatch = fuzzyMatchTeam(home, polyText, sport.marketType);
+                    const isAwayMatch = fuzzyMatchTeam(away, polyText, sport.marketType);
+
+                    if (!isHomeMatch || !isAwayMatch) continue;
+
+                    matchesFound++;
+                    console.log(`\n⚡ [MATCH ${sport.name}] ${home} vs ${away}`);
+                    console.log(`   Oráculo: ${oddsInfo.bookmaker} | Overround: ${((realProbs.overround - 1) * 100).toFixed(2)}%`);
+                    if (realProbs.drawProb !== undefined) {
+                        console.log(`   Probs: Local ${(realProbs.homeProb * 100).toFixed(1)}% | Empate ${(realProbs.drawProb * 100).toFixed(1)}% | Visitante ${(realProbs.awayProb * 100).toFixed(1)}%`);
+                    }
+
+                    // Parsear tokens de Polymarket
+                    let polyOutcomes: string[] = [];
+                    let polyTokens: string[] = [];
+                    try {
+                        polyOutcomes = typeof polyPayload.outcomes === 'string'
+                            ? JSON.parse(polyPayload.outcomes)
+                            : (polyPayload.outcomes || []);
+                    } catch (e) { }
+                    try {
+                        polyTokens = typeof polyPayload.clobTokenIds === 'string'
+                            ? JSON.parse(polyPayload.clobTokenIds)
+                            : (polyPayload.clobTokenIds || []);
+                    } catch (e) { }
+
+                    const homeIndex = polyOutcomes.findIndex((o: string) => fuzzyMatchTeam(home, o, sport.marketType));
+                    const awayIndex = polyOutcomes.findIndex((o: string) => fuzzyMatchTeam(away, o, sport.marketType));
+
+                    if (homeIndex === -1 && awayIndex === -1) {
+                        console.log(`   ⚠️ No se pudo emparejar outcomes. Saltando.`);
                         continue;
                     }
 
-                    // Calcular métricas
-                    const kelly = calculateKelly(target.prob, ob.midpoint);
-                    const edge = target.prob - ob.midpoint;
-                    const spread = ob.bestAsk - ob.bestBid;
-                    
-                    // Calcular liquidez en USD (aproximada)
-                    const askLiquidity = ob.orderbook.asks.reduce((sum: number, a: any) => {
-                        return sum + (parseFloat(a.size) * parseFloat(a.price));
-                    }, 0);
-
-                    signalsGenerated++;
-
-                    // Persistir señal
-                    await analyzeAndPersistSignal(
-                        polyMarket.condition_id,
-                        target.name,
-                        ob.midpoint,
-                        target.prob,
-                        {
-                            bookmaker: oddsInfo.bookmaker,
-                            polymarket_bids: ob.orderbook.bids,
-                            polymarket_asks: ob.orderbook.asks,
-                            raw_odds: oddsInfo,
-                            overround: realProbs.overround
-                        }
-                    );
-
-                    // ============================================
-                    // FILTROS DE CALIDAD v2 (NUEVO)
-                    // ============================================
-                    
-                    // Contar posiciones existentes en este mercado
-                    const existingTrades = await db.select().from(trades).where(
-                        and(
-                            eq(trades.market_id, polyMarket.condition_id),
-                            eq(trades.team_name, target.name)
-                        )
-                    );
-                    const buyTrades = existingTrades.filter(t => t.tipo_operacion === 'BUY');
-                    const currentPositions = buyTrades.length;
-                    const balanceTokens = existingTrades.reduce((sum, t) => sum + t.tokens_acquired, 0);
-
-                    // Aplicar filtros de calidad
-                    const filterResult = passesQualityFilters(
-                        target.prob,
-                        edge,
-                        kelly.ev_percentage,
-                        kelly.cappedKelly,
-                        askLiquidity,
-                        spread,
-                        currentPositions
-                    );
-
-                    if (!filterResult.passes) {
-                        console.log(`      ⏭️ Filtro: ${filterResult.reason}`);
-                        continue;
+                    // Preparar targets de evaluación
+                    const evaluationTargets = [];
+                    if (homeIndex !== -1) {
+                        evaluationTargets.push({ name: home, prob: realProbs.homeProb, tokenId: polyTokens[homeIndex] });
+                    }
+                    if (awayIndex !== -1) {
+                        evaluationTargets.push({ name: away, prob: realProbs.awayProb, tokenId: polyTokens[awayIndex] });
                     }
 
-                    // ============================================
-                    // DECISIÓN DE EJECUCIÓN (SIN AVERAGE DOWN)
-                    // ============================================
+                    // Persistir mercado en DB
+                    await db.insert(markets).values({
+                        id: polyMarket.condition_id,
+                        sport: sport.name,
+                        active: polyMarket.active,
+                        closed: polyMarket.closed,
+                        condition_id: polyMarket.condition_id,
+                        token_id_yes: polyTokens[0] || 'UNKNOWN_YES',
+                        token_id_no: polyTokens[1] || 'UNKNOWN_NO',
+                        json_raw: polyMarket.json_raw
+                    }).onConflictDoNothing();
 
-                    let shouldExecuteBuy = false;
+                    // Evaluar cada lado del mercado
+                    for (const target of evaluationTargets) {
+                        console.log(`\n   🔍 Evaluando: ${target.name} (${(target.prob * 100).toFixed(1)}% prob real)`);
 
-                    if (kelly.ev_positive && kelly.cappedKelly > QUALITY_FILTERS.minKelly) {
-                        console.log(`      ✅ FILTROS PASADOS`);
-                        console.log(`         Prob: ${(target.prob * 100).toFixed(1)}% | Edge: ${(edge * 100).toFixed(2)}%`);
-                        console.log(`         EV: ${(kelly.ev_percentage * 100).toFixed(2)}% | Kelly: ${(kelly.cappedKelly * 100).toFixed(2)}%`);
-                        console.log(`         Liquidez: $${askLiquidity.toFixed(0)} | Spread: ${(spread * 100).toFixed(1)}%`);
+                        const ob = await getAndLogOrderbook(clobClient, target.tokenId, polyMarket.condition_id);
 
-                        // CAMBIO CRÍTICO: Solo 1 posición por mercado (sin Average Down)
-                        if (currentPositions === 0) {
-                            console.log(`      🚨 [BUY] Primera entrada autorizada`);
-                            shouldExecuteBuy = true;
-                        } else {
-                            console.log(`      ⏭️ [HOLD] Ya existe posición (${currentPositions}). Sin Average Down.`);
+                        if (!ob) {
+                            console.log(`      ❌ Sin liquidez`);
+                            continue;
                         }
-                    }
 
-                    // ============================================
-                    // TAKE PROFIT (mantener lógica original)
-                    // ============================================
-                    
-                    if (balanceTokens > 0) {
-                        const bestBid = ob.orderbook.bids.length > 0 
-                            ? Math.max(...ob.orderbook.bids.map((b: any) => parseFloat(b.price))) 
-                            : 0;
-                        
-                        if (bestBid > target.prob) {
-                            console.log(`      💸 [TAKE PROFIT] Mercado compra a ${(bestBid*100).toFixed(1)}% > ${(target.prob*100).toFixed(1)}% real`);
+                        const kelly = calculateKelly(target.prob, ob.midpoint);
+                        const edge = target.prob - ob.midpoint;
+                        const spread = ob.bestAsk - ob.bestBid;
+
+                        const askLiquidity = ob.orderbook.asks.reduce((sum: number, a: any) => {
+                            return sum + (parseFloat(a.size) * parseFloat(a.price));
+                        }, 0);
+
+                        signalsGenerated++;
+
+                        // Persistir señal
+                        await analyzeAndPersistSignal(
+                            polyMarket.condition_id,
+                            target.name,
+                            ob.midpoint,
+                            target.prob,
+                            {
+                                bookmaker: oddsInfo.bookmaker,
+                                polymarket_bids: ob.orderbook.bids,
+                                polymarket_asks: ob.orderbook.asks,
+                                raw_odds: oddsInfo,
+                                overround: realProbs.overround,
+                            }
+                        );
+
+                        // Contar posiciones existentes
+                        const existingTrades = await db.select().from(trades).where(
+                            and(
+                                eq(trades.market_id, polyMarket.condition_id),
+                                eq(trades.team_name, target.name)
+                            )
+                        );
+                        const buyTrades = existingTrades.filter(t => t.tipo_operacion === 'BUY');
+                        const currentPositions = buyTrades.length;
+                        const balanceTokens = existingTrades.reduce((sum, t) => sum + t.tokens_acquired, 0);
+
+                        // Filtros de calidad
+                        const filterResult = passesQualityFilters(
+                            target.prob,
+                            edge,
+                            kelly.ev_percentage,
+                            kelly.cappedKelly,
+                            askLiquidity,
+                            spread,
+                            currentPositions
+                        );
+
+                        if (!filterResult.passes) {
+                            console.log(`      ⏭️ Filtro: ${filterResult.reason}`);
+                            continue;
+                        }
+
+                        // Decisión de ejecución (sin Average Down)
+                        let shouldExecuteBuy = false;
+
+                        if (kelly.ev_positive && kelly.cappedKelly > QUALITY_FILTERS.minKelly) {
+                            console.log(`      ✅ FILTROS PASADOS`);
+                            console.log(`         Prob: ${(target.prob * 100).toFixed(1)}% | Edge: ${(edge * 100).toFixed(2)}%`);
+                            console.log(`         EV: ${(kelly.ev_percentage * 100).toFixed(2)}% | Kelly: ${(kelly.cappedKelly * 100).toFixed(2)}%`);
+                            console.log(`         Liquidez: $${askLiquidity.toFixed(0)} | Spread: ${(spread * 100).toFixed(1)}%`);
+
+                            if (currentPositions === 0) {
+                                console.log(`      🚨 [BUY] Primera entrada autorizada`);
+                                shouldExecuteBuy = true;
+                            } else {
+                                console.log(`      ⏭️ [HOLD] Ya existe posición (${currentPositions}). Sin Average Down.`);
+                            }
+                        }
+
+                        // Take Profit
+                        if (balanceTokens > 0) {
+                            const bestBid = ob.orderbook.bids.length > 0
+                                ? Math.max(...ob.orderbook.bids.map((b: any) => parseFloat(b.price)))
+                                : 0;
+
+                            if (bestBid > target.prob) {
+                                console.log(`      💸 [TAKE PROFIT] Mercado compra a ${(bestBid * 100).toFixed(1)}% > ${(target.prob * 100).toFixed(1)}% real`);
+                                await executeMarketOrder(
+                                    clobClient,
+                                    target.tokenId,
+                                    Side.SELL,
+                                    balanceTokens,
+                                    bestBid,
+                                    polyMarket.condition_id,
+                                    ((bestBid - target.prob) / target.prob),
+                                    MAX_BANKROLL,
+                                    target.name,
+                                    0
+                                );
+                                tradesExecuted++;
+                            }
+                        }
+
+                        // Ejecución de compra
+                        if (shouldExecuteBuy) {
+                            const positionSize = MAX_BANKROLL * kelly.cappedKelly;
+                            const tokenAmount = Math.floor((positionSize / ob.bestAsk) * 100) / 100;
+
+                            console.log(`      📊 Posición: $${positionSize.toFixed(2)} = ${tokenAmount} tokens @ $${ob.bestAsk.toFixed(3)}`);
 
                             await executeMarketOrder(
                                 clobClient,
                                 target.tokenId,
-                                Side.SELL,
-                                balanceTokens,
-                                bestBid,
+                                Side.BUY,
+                                tokenAmount,
+                                ob.bestAsk,
                                 polyMarket.condition_id,
-                                ((bestBid - target.prob) / target.prob),
+                                kelly.ev_percentage,
                                 MAX_BANKROLL,
                                 target.name,
-                                0
+                                kelly.cappedKelly
                             );
                             tradesExecuted++;
                         }
+
+                        // Rate limit protection
+                        await new Promise(r => setTimeout(r, 2000));
                     }
-
-                    // ============================================
-                    // EJECUCIÓN DE COMPRA
-                    // ============================================
-
-                    if (shouldExecuteBuy) {
-                        // Usar Kelly fraccional con cap
-                        const positionSize = MAX_BANKROLL * kelly.cappedKelly;
-                        const tokenAmount = Math.floor((positionSize / ob.bestAsk) * 100) / 100;
-
-                        console.log(`      📊 Posición: $${positionSize.toFixed(2)} = ${tokenAmount} tokens @ $${ob.bestAsk.toFixed(3)}`);
-
-                        await executeMarketOrder(
-                            clobClient,
-                            target.tokenId,
-                            Side.BUY,
-                            tokenAmount,
-                            ob.bestAsk,
-                            polyMarket.condition_id,
-                            kelly.ev_percentage,
-                            MAX_BANKROLL,
-                            target.name,
-                            kelly.cappedKelly
-                        );
-                        tradesExecuted++;
-                    }
-
-                    // Rate limit protection
-                    await new Promise(r => setTimeout(r, 2000));
                 }
             }
         }

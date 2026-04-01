@@ -1,10 +1,11 @@
 import fetch from 'node-fetch';
+import { SPORTS_CONFIG } from '../config/filters';
 
 const GAMMA_API_BASE_URL = 'https://gamma-api.polymarket.com';
 
 export interface ParsedMarket {
     id: string; // condition_id o market identifier principal
-    sport: string; // 'Soccer' o 'Basketball'
+    sport: string; // slug del tag de Polymarket (ej: 'nba', 'soccer')
     question: string;
     active: boolean;
     closed: boolean;
@@ -17,7 +18,11 @@ export interface ParsedMarket {
 export async function fetchActiveSportsMarkets(): Promise<ParsedMarket[]> {
     try {
         const parsedMarkets: ParsedMarket[] = [];
-        const sportSlugs = ['soccer', 'nba'];
+
+        // Obtener slugs únicos de los deportes activos en SPORTS_CONFIG
+        const sportSlugs = [...new Set(
+            SPORTS_CONFIG.filter(s => s.enabled).map(s => s.gammaSlug)
+        )];
 
         for (const slug of sportSlugs) {
             const url = new URL(`${GAMMA_API_BASE_URL}/events`);
@@ -73,7 +78,7 @@ export async function fetchActiveSportsMarkets(): Promise<ParsedMarket[]> {
 
                     parsedMarkets.push({
                         id: market.conditionId,
-                        sport: slug.toUpperCase(),
+                        sport: slug, // slug crudo: 'nba', 'soccer', 'hockey', 'mma'
                         question: market.question,
                         active: market.active,
                         closed: market.closed,

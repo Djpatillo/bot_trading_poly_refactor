@@ -1,8 +1,16 @@
 /**
- * AUTOPILOT v2.0
- * 
- * Scheduler inteligente que programa escaneos antes de cada partido.
- * Cambios: Renombrado SGO -> TheOddsAPI
+ * AUTOPILOT v3.0
+ *
+ * Diseño dinámico multi-deporte con presupuesto de 15 llamadas/día a The Odds API.
+ *
+ * Componentes:
+ * 1. Job Maestro (08:30 ET) — reconocimiento diario, programa ventanas por deporte
+ * 2. Window Scheduler — una llamada batch por deporte × franja horaria
+ * 3. Polymarket Sentinel — polling gratuito cada 5 min, detecta movimientos bruscos
+ *
+ * Ventanas óptimas:
+ * - Fútbol (1x2): T-55min — post-alineación (Pinnacle repreciado, Polymarket no)
+ * - NBA/NHL (h2h): T-40min — post-deadline de lesiones + warm-up confirmado
  */
 
 import schedule from 'node-schedule';
@@ -10,100 +18,244 @@ import dayjs from 'dayjs';
 import utc from 'dayjs/plugin/utc';
 import timezone from 'dayjs/plugin/timezone';
 import { fetchOddsWithFallback } from './api/theoddsapi';
-import { runOrchestratorCycle } from './orchestrator';
+import { fetchActiveSportsMarkets } from './api/gamma';
+import { runOrchestratorCycle, marketPriceCache } from './orchestrator';
+import { SPORTS_CONFIG, SportConfig } from './config/filters';
 
-// Plugin loading
 dayjs.extend(utc);
 dayjs.extend(timezone);
 
 const ET_TIMEZONE = 'America/New_York';
 
-console.log('🤖 Autopilot v2.0 Iniciado');
-console.log('   Oráculo: Pinnacle (The Odds API)');
-console.log('   Esperando al Job Maestro Diario (09:00 AM ET)...\n');
+// ============================================
+// GESTOR DE PRESUPUESTO
+// ============================================
 
-// Job Maestro: Se ejecuta todos los días a las 09:00 AM Hora del Este
-const dailyRule = new schedule.RecurrenceRule();
-dailyRule.hour = 9;
-dailyRule.minute = 0;
-dailyRule.tz = ET_TIMEZONE;
+const DAILY_BUDGET = 15;
+const EMERGENCY_BUDGET = 3;         // Reserva dentro del presupuesto total
+const SENTINEL_THRESHOLD = 0.04;    // 4% de movimiento en Polymarket para disparar emergencia
+const SOCCER_OFFSET_MIN = 55;       // T-55min para fútbol (post-alineación)
+const NBA_OFFSET_MIN = 40;          // T-40min para NBA/NHL (post-injury report)
+
+let dailyCallsUsed = 0;
+let emergencyCallsUsed = 0;
+
+function canMakeCall(): boolean {
+    if (dailyCallsUsed >= DAILY_BUDGET) {
+        console.log(`🛑 [BUDGET] Límite diario alcanzado (${dailyCallsUsed}/${DAILY_BUDGET})`);
+        return false;
+    }
+    return true;
+}
+
+function canMakeEmergencyCall(): boolean {
+    return emergencyCallsUsed < EMERGENCY_BUDGET && canMakeCall();
+}
+
+function recordCall(type: 'scheduled' | 'emergency' = 'scheduled') {
+    dailyCallsUsed++;
+    if (type === 'emergency') emergencyCallsUsed++;
+    console.log(`📊 [BUDGET] ${dailyCallsUsed}/${DAILY_BUDGET} llamadas usadas (${EMERGENCY_BUDGET - emergencyCallsUsed} emergencias restantes)`);
+}
+
+// Reset del contador a medianoche
+schedule.scheduleJob('0 0 * * *', () => {
+    dailyCallsUsed = 0;
+    emergencyCallsUsed = 0;
+    scheduledWindows.clear();
+    console.log(`🔄 [BUDGET] Presupuesto diario reiniciado`);
+});
+
+// ============================================
+// WINDOW SCHEDULER
+// ============================================
+
+const scheduledWindows = new Set<string>();
+
+function getWindowOffset(sport: SportConfig): number {
+    return sport.marketType === '1x2' ? SOCCER_OFFSET_MIN : NBA_OFFSET_MIN;
+}
+
+function scheduleWindow(sport: SportConfig, kickoffTime: dayjs.Dayjs) {
+    const offsetMinutes = getWindowOffset(sport);
+    const triggerTime = kickoffTime.subtract(offsetMinutes, 'minute');
+
+    if (triggerTime.valueOf() <= Date.now()) return;
+
+    // Agrupar partidos cuya ventana cae en el mismo minuto (mismo deporte, misma franja)
+    const windowKey = `${sport.apiKey}_${triggerTime.format('YYYY-MM-DD HH:mm')}`;
+    if (scheduledWindows.has(windowKey)) {
+        console.log(`   🔗 [${sport.name}] T-${offsetMinutes}m acoplado → ${triggerTime.tz(ET_TIMEZONE).format('HH:mm')} ET`);
+        return;
+    }
+
+    scheduledWindows.add(windowKey);
+
+    schedule.scheduleJob(triggerTime.toDate(), async () => {
+        if (!canMakeCall()) return;
+
+        console.log(`\n${'─'.repeat(50)}`);
+        console.log(`⏳ [AUTOPILOT] Ventana ${sport.name} T-${offsetMinutes}min`);
+        console.log(`   Hora: ${triggerTime.tz(ET_TIMEZONE).format('HH:mm')} ET`);
+        recordCall('scheduled');
+
+        try {
+            await runOrchestratorCycle(sport);
+        } catch (error) {
+            console.error(`❌ [${sport.name}] Error en ventana T-${offsetMinutes}m:`, error);
+        }
+    });
+
+    console.log(`   🗓️  [${sport.name}] T-${offsetMinutes}m → ${triggerTime.tz(ET_TIMEZONE).format('HH:mm')} ET (kick-off ${kickoffTime.tz(ET_TIMEZONE).format('HH:mm')} ET)`);
+}
+
+// ============================================
+// JOB MAESTRO DIARIO — 08:30 AM ET
+// ============================================
 
 async function runMasterJob() {
     console.log(`\n${'='.repeat(60)}`);
-    console.log(`[${new Date().toISOString()}] 📅 JOB MAESTRO: Calendario diario`);
+    console.log(`[${new Date().toISOString()}] 📅 JOB MAESTRO — Calendario diario`);
     console.log(`${'='.repeat(60)}`);
 
-    try {
-        // Obtener partidos del día usando Pinnacle via The Odds API
-        const oddsData = await fetchOddsWithFallback('basketball_nba');
-        
-        if (!oddsData || !Array.isArray(oddsData)) {
-            console.log(`⚠️ No se pudo obtener el calendario hoy.`);
-            return;
+    const activeSports = SPORTS_CONFIG.filter(s => s.enabled);
+    let totalGames = 0;
+
+    for (const sport of activeSports) {
+        if (!canMakeCall()) {
+            console.log(`⚠️ Budget agotado durante reconocimiento. Abortando.`);
+            break;
+        }
+
+        console.log(`\n🔍 Reconocimiento ${sport.name}...`);
+        recordCall('scheduled');
+
+        const oddsData = await fetchOddsWithFallback(sport.apiKey);
+
+        if (!oddsData || !Array.isArray(oddsData) || oddsData.length === 0) {
+            console.log(`   ⚠️ Sin eventos disponibles hoy`);
+            continue;
         }
 
         const now = dayjs();
-        let gamesScheduled = 0;
+        let gamesForSport = 0;
 
-        for (const match of oddsData) {
-            const tipoffTime = dayjs(match.commence_time);
+        for (const game of oddsData) {
+            const kickoff = dayjs(game.commence_time);
 
-            // Ignorar partidos pasados o de más de 48 horas en el futuro
-            if (tipoffTime.isBefore(now) || tipoffTime.diff(now, 'hour') > 48) {
+            // Solo próximas 48h, sin eventos ya iniciados
+            if (kickoff.isBefore(now) || kickoff.diff(now, 'hour') > 48) continue;
+
+            scheduleWindow(sport, kickoff);
+            gamesForSport++;
+        }
+
+        totalGames += gamesForSport;
+        console.log(`   ✅ ${gamesForSport} partidos de ${sport.name} en las próximas 48h`);
+    }
+
+    console.log(`\n📅 Total: ${totalGames} partidos programados`);
+    console.log(`📊 [BUDGET] Post-reconocimiento: ${dailyCallsUsed}/${DAILY_BUDGET} llamadas usadas`);
+    console.log(`   Ventanas programadas: ${scheduledWindows.size}`);
+    console.log(`   Emergencias disponibles: ${EMERGENCY_BUDGET - emergencyCallsUsed}`);
+}
+
+// ============================================
+// POLYMARKET SENTINEL
+// ============================================
+
+// Cache de precios Polymarket: conditionId → último precio conocido
+const sentinelPriceCache: Map<string, number> = new Map();
+
+async function runSentinel() {
+    try {
+        const markets = await fetchActiveSportsMarkets();
+        const now = new Date();
+        const sportsToTrigger = new Set<SportConfig>();
+
+        for (const market of markets) {
+            const payload = JSON.parse(market.json_raw);
+
+            // Usar bestAsk directamente desde Gamma (más preciso que outcomePrices)
+            // bestAsk refleja el precio real de ejecución en el CLOB
+            const currentPrice = payload.bestAsk ? parseFloat(payload.bestAsk) : null;
+            if (currentPrice === null || isNaN(currentPrice) || currentPrice <= 0) continue;
+
+            // Guard anti-live: descartar mercados cuya fecha de resolución ya pasó
+            // endDate es más fiable que startDate (que es la fecha de creación del mercado)
+            // Si endDate ya pasó, el partido terminó. Si no hay endDate, el orchestrator
+            // tiene su propio guard basado en commence_time de The Odds API.
+            const endDate = payload.endDate ? new Date(payload.endDate) : null;
+            if (endDate && endDate <= now) {
+                sentinelPriceCache.delete(market.condition_id);
                 continue;
             }
 
-            gamesScheduled++;
-            console.log(`\n🏀 ${match.home_team} vs ${match.away_team}`);
-            console.log(`   Tipoff: ${tipoffTime.tz(ET_TIMEZONE).format('YYYY-MM-DD HH:mm:ss')} ET`);
+            const lastPrice = sentinelPriceCache.get(market.condition_id);
 
-            // Programar ventanas de ejecución
-            scheduleOrchestratorRun(match.id, tipoffTime, 12 * 60); // T-12 horas
-            scheduleOrchestratorRun(match.id, tipoffTime, 4 * 60);  // T-4 horas
-            scheduleOrchestratorRun(match.id, tipoffTime, 2 * 60);  // T-2 horas
-            scheduleOrchestratorRun(match.id, tipoffTime, 60);      // T-60 minutos
-            scheduleOrchestratorRun(match.id, tipoffTime, 45);      // T-45 minutos
-            scheduleOrchestratorRun(match.id, tipoffTime, 30);      // T-30 minutos
-            scheduleOrchestratorRun(match.id, tipoffTime, 15);      // T-15 minutos
+            if (lastPrice !== undefined) {
+                const delta = Math.abs(currentPrice - lastPrice);
+
+                if (delta > SENTINEL_THRESHOLD) {
+                    console.log(`\n🚨 [SENTINEL] Movimiento en "${market.question.slice(0, 60)}"`);
+                    console.log(`   Delta: ${(delta * 100).toFixed(1)}% (${(lastPrice * 100).toFixed(1)}% → ${(currentPrice * 100).toFixed(1)}%)`);
+
+                    // Identificar el deporte correspondiente
+                    const sportConfig = SPORTS_CONFIG.find(
+                        s => s.enabled && s.gammaSlug === market.sport
+                    );
+                    if (sportConfig) {
+                        sportsToTrigger.add(sportConfig);
+                    }
+                }
+            }
+
+            sentinelPriceCache.set(market.condition_id, currentPrice);
         }
 
-        console.log(`\n✅ ${gamesScheduled} partidos programados para hoy`);
+        // Disparar emergencias para deportes con movimientos significativos
+        for (const sport of sportsToTrigger) {
+            if (!canMakeEmergencyCall()) {
+                console.log(`⚠️ [SENTINEL] Sin budget de emergencia para ${sport.name}`);
+                continue;
+            }
+
+            console.log(`🆘 [SENTINEL] Disparando escaneo de emergencia → ${sport.name}`);
+            recordCall('emergency');
+
+            try {
+                await runOrchestratorCycle(sport);
+            } catch (error) {
+                console.error(`❌ [SENTINEL] Error en emergencia ${sport.name}:`, error);
+            }
+        }
 
     } catch (error) {
-        console.error("❌ Error en el Job Maestro:", error);
+        console.error('❌ [SENTINEL] Error en polling:', error);
     }
 }
 
-schedule.scheduleJob(dailyRule, runMasterJob);
+// ============================================
+// ARRANQUE
+// ============================================
 
-// Bootstrap: ejecutar inmediatamente al iniciar
+console.log(`\n${'='.repeat(60)}`);
+console.log(`🤖 AUTOPILOT v3.0 — Multi-deporte`);
+console.log(`${'='.repeat(60)}`);
+console.log(`   Budget diario:       ${DAILY_BUDGET} llamadas`);
+console.log(`   Buffer emergencias:  ${EMERGENCY_BUDGET} llamadas`);
+console.log(`   Sentinel:            cada 5 min (Polymarket, gratuito)`);
+console.log(`   Ventana fútbol:      T-${SOCCER_OFFSET_MIN}min (post-alineación)`);
+console.log(`   Ventana NBA:         T-${NBA_OFFSET_MIN}min (post-injury report)`);
+console.log(`   Deportes activos:    ${SPORTS_CONFIG.filter(s => s.enabled).map(s => s.name).join(', ')}`);
+console.log(`${'='.repeat(60)}\n`);
+
+// Job Maestro a las 08:30 ET cada día
+schedule.scheduleJob({ hour: 8, minute: 30, tz: ET_TIMEZONE }, runMasterJob);
+
+// Sentinel cada 5 minutos
+schedule.scheduleJob('*/5 * * * *', runSentinel);
+
+// Bootstrap: ejecutar al arrancar
 runMasterJob();
-
-// Memoria para evitar llamadas redundantes a la API
-const scheduledTimes = new Set<string>();
-
-function scheduleOrchestratorRun(gameId: string, tipoffTime: dayjs.Dayjs, minutesBefore: number) {
-    const runTime = tipoffTime.subtract(minutesBefore, 'minute');
-
-    // Solo programar si está al menos 30 segundos en el futuro
-    if (runTime.valueOf() > Date.now() + 30000) {
-        const timeKey = runTime.tz(ET_TIMEZONE).format('YYYY-MM-DD HH:mm');
-
-        // Agrupar ejecuciones del mismo minuto para ahorrar API calls
-        if (!scheduledTimes.has(timeKey)) {
-            scheduledTimes.add(timeKey);
-
-            schedule.scheduleJob(runTime.toDate(), async () => {
-                console.log(`\n⏳ [AUTOPILOT T-${minutesBefore}m] Bloque ${timeKey}`);
-                try {
-                    await runOrchestratorCycle();
-                } catch (error) {
-                    console.error(`❌ Fallo en bloque ${timeKey}:`, error);
-                }
-            });
-            console.log(`   🗓️  T-${minutesBefore}m → ${runTime.tz(ET_TIMEZONE).format('HH:mm')} ET`);
-        } else {
-            console.log(`   🔗  T-${minutesBefore}m acoplado a bloque existente`);
-        }
-    }
-}
+runSentinel();
