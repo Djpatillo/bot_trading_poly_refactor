@@ -48,7 +48,9 @@ async function runRealTest() {
             evPercentage,
             bankroll,
             "REAL_TEAM",
-            0.05 // Fake Kelly
+            0.05, // Fake Kelly
+            -1,   // signalId placeholder (test script)
+            1     // ID_MODELO_ACTIVO
         );
 
         console.log("=== FIN DEL SCRIPT ===");

@@ -25,7 +25,10 @@ export const marketPriceCache: Map<string, {
 }> = new Map();
 import { eq, and } from 'drizzle-orm';
 import { db } from './db';
-import { markets, trades } from './db/schema';
+import { markets, trades, evento } from './db/schema';
+
+// ID del modelo activo (conservador_filtrado). Se usa en todas las señales y trades.
+const ID_MODELO_ACTIVO = 1;
 
 dotenv.config();
 
@@ -219,12 +222,12 @@ export async function runOrchestratorCycle(targetSport?: SportConfig, targetEven
                     }
 
                     // Preparar targets de evaluación
-                    const evaluationTargets = [];
+                    const evaluationTargets: { name: string; prob: number; tokenId: string; outcome: 'home' | 'away' | 'draw' }[] = [];
                     if (homeIndex !== -1) {
-                        evaluationTargets.push({ name: home, prob: realProbs.homeProb, tokenId: polyTokens[homeIndex] });
+                        evaluationTargets.push({ name: home, prob: realProbs.homeProb, tokenId: polyTokens[homeIndex], outcome: 'home' });
                     }
                     if (awayIndex !== -1) {
-                        evaluationTargets.push({ name: away, prob: realProbs.awayProb, tokenId: polyTokens[awayIndex] });
+                        evaluationTargets.push({ name: away, prob: realProbs.awayProb, tokenId: polyTokens[awayIndex], outcome: 'away' });
                     }
 
                     // Persistir mercado en DB
@@ -237,6 +240,20 @@ export async function runOrchestratorCycle(targetSport?: SportConfig, targetEven
                         token_id_yes: polyTokens[0] || 'UNKNOWN_YES',
                         token_id_no: polyTokens[1] || 'UNKNOWN_NO',
                         json_raw: polyMarket.json_raw
+                    }).onConflictDoNothing();
+
+                    // Persistir evento en DB (fuente de verdad del mundo real)
+                    await db.insert(evento).values({
+                        id: event.id,
+                        deporte: sport.apiKey,
+                        liga: sport.name,
+                        equipo_local: home,
+                        equipo_visitante: away,
+                        fecha_tipoff: new Date(event.commence_time),
+                        estado: 'scheduled',
+                        polymarket_condition_id: polyMarket.condition_id,
+                        created_at: new Date(),
+                        updated_at: new Date(),
                     }).onConflictDoNothing();
 
                     // Evaluar cada lado del mercado
@@ -260,21 +277,6 @@ export async function runOrchestratorCycle(targetSport?: SportConfig, targetEven
 
                         signalsGenerated++;
 
-                        // Persistir señal
-                        await analyzeAndPersistSignal(
-                            polyMarket.condition_id,
-                            target.name,
-                            ob.midpoint,
-                            target.prob,
-                            {
-                                bookmaker: oddsInfo.bookmaker,
-                                polymarket_bids: ob.orderbook.bids,
-                                polymarket_asks: ob.orderbook.asks,
-                                raw_odds: oddsInfo,
-                                overround: realProbs.overround,
-                            }
-                        );
-
                         // Contar posiciones existentes
                         const existingTrades = await db.select().from(trades).where(
                             and(
@@ -284,9 +286,9 @@ export async function runOrchestratorCycle(targetSport?: SportConfig, targetEven
                         );
                         const buyTrades = existingTrades.filter(t => t.tipo_operacion === 'BUY');
                         const currentPositions = buyTrades.length;
-                        const balanceTokens = existingTrades.reduce((sum, t) => sum + t.tokens_acquired, 0);
+                        const balanceTokens = existingTrades.reduce((sum, t) => sum + t.tokens_adquiridos, 0);
 
-                        // Filtros de calidad
+                        // Filtros de calidad (ANTES de persistir para guardar resultado en señal)
                         const filterResult = passesQualityFilters(
                             target.prob,
                             edge,
@@ -297,6 +299,28 @@ export async function runOrchestratorCycle(targetSport?: SportConfig, targetEven
                             currentPositions
                         );
 
+                        // Persistir señal en Data Lake (TODAS las señales, ejecutables o no)
+                        const { kellyResult, signalId } = await analyzeAndPersistSignal(
+                            polyMarket.condition_id,
+                            target.name,
+                            ob.midpoint,
+                            target.prob,
+                            {
+                                id_evento: event.id,
+                                id_modelo: ID_MODELO_ACTIVO,
+                                outcome: target.outcome,
+                                bookmaker: oddsInfo.bookmaker,
+                                overround: realProbs.overround,
+                                liquidez_usd: askLiquidity,
+                                spread,
+                                es_ejecutable: filterResult.passes,
+                                razon_no_ejecutable: filterResult.passes ? null : (filterResult.reason ?? null),
+                                polymarket_bids: ob.orderbook.bids,
+                                polymarket_asks: ob.orderbook.asks,
+                                raw_odds: oddsInfo,
+                            }
+                        );
+
                         if (!filterResult.passes) {
                             console.log(`      ⏭️ Filtro: ${filterResult.reason}`);
                             continue;
@@ -305,10 +329,10 @@ export async function runOrchestratorCycle(targetSport?: SportConfig, targetEven
                         // Decisión de ejecución (sin Average Down)
                         let shouldExecuteBuy = false;
 
-                        if (kelly.ev_positive && kelly.cappedKelly > QUALITY_FILTERS.minKelly) {
+                        if (kellyResult.ev_positive && kellyResult.cappedKelly > QUALITY_FILTERS.minKelly) {
                             console.log(`      ✅ FILTROS PASADOS`);
                             console.log(`         Prob: ${(target.prob * 100).toFixed(1)}% | Edge: ${(edge * 100).toFixed(2)}%`);
-                            console.log(`         EV: ${(kelly.ev_percentage * 100).toFixed(2)}% | Kelly: ${(kelly.cappedKelly * 100).toFixed(2)}%`);
+                            console.log(`         EV: ${(kellyResult.ev_percentage * 100).toFixed(2)}% | Kelly: ${(kellyResult.cappedKelly * 100).toFixed(2)}%`);
                             console.log(`         Liquidez: $${askLiquidity.toFixed(0)} | Spread: ${(spread * 100).toFixed(1)}%`);
 
                             if (currentPositions === 0) {
@@ -337,7 +361,9 @@ export async function runOrchestratorCycle(targetSport?: SportConfig, targetEven
                                     ((bestBid - target.prob) / target.prob),
                                     MAX_BANKROLL,
                                     target.name,
-                                    0
+                                    0,
+                                    signalId,
+                                    ID_MODELO_ACTIVO
                                 );
                                 tradesExecuted++;
                             }
@@ -345,7 +371,7 @@ export async function runOrchestratorCycle(targetSport?: SportConfig, targetEven
 
                         // Ejecución de compra
                         if (shouldExecuteBuy) {
-                            const positionSize = MAX_BANKROLL * kelly.cappedKelly;
+                            const positionSize = MAX_BANKROLL * kellyResult.cappedKelly;
                             const tokenAmount = Math.floor((positionSize / ob.bestAsk) * 100) / 100;
 
                             console.log(`      📊 Posición: $${positionSize.toFixed(2)} = ${tokenAmount} tokens @ $${ob.bestAsk.toFixed(3)}`);
@@ -357,10 +383,12 @@ export async function runOrchestratorCycle(targetSport?: SportConfig, targetEven
                                 tokenAmount,
                                 ob.bestAsk,
                                 polyMarket.condition_id,
-                                kelly.ev_percentage,
+                                kellyResult.ev_percentage,
                                 MAX_BANKROLL,
                                 target.name,
-                                kelly.cappedKelly
+                                kellyResult.cappedKelly,
+                                signalId,
+                                ID_MODELO_ACTIVO
                             );
                             tradesExecuted++;
                         }

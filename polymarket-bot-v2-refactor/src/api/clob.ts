@@ -2,7 +2,7 @@ import { ClobClient, Side, OrderType } from '@polymarket/clob-client';
 import { Wallet, providers } from 'ethers';
 import dotenv from 'dotenv';
 import { db } from '../db';
-import { orderbookSnapshots, trades } from '../db/schema';
+import { orderbookSnapshots, trades, bankrollHistory } from '../db/schema';
 import readline from 'readline';
 
 dotenv.config();
@@ -144,7 +144,9 @@ export async function executeMarketOrder(
     evPercentage: number,
     maxBankroll: number,
     teamName: string,
-    kellyFraction: number
+    kellyFraction: number,
+    signalId: number,
+    idModelo: number = 1
 ) {
     // 1. Kill Switch Master Control
     if (!ENABLE_TRADING && !DRY_RUN) {
@@ -205,20 +207,34 @@ export async function executeMarketOrder(
     try {
         if (DRY_RUN) {
             console.log(`[SIMULACIÓN] Guardando orden simulada en DB...`);
-            await db.insert(trades).values({
-                market_id: marketId, // Referencia
-                timestamp: new Date(),
+            const [trade] = await db.insert(trades).values({
+                id_signal: signalId,
+                market_id: marketId,
+                timestamp_entrada: new Date(),
                 tipo_operacion: side,
                 team_name: teamName,
-                tokens_acquired: tokensAcquired,
-                kelly_fraction: kellyFraction,
+                tokens_adquiridos: tokensAcquired,
+                kelly_aplicado: kellyFraction,
                 ev_percentage: evPercentage,
-                monto_apostado: investmentDollars, // Monto en Dólares ($)
+                cantidad_simulada: investmentDollars,
                 cuota_ejecutada: price,
-                status: 'SIMULATED', // Marcado como Simulado
+                estado_posicion: 'open',
+                ejecutado_real: false,
                 json_raw: JSON.stringify({ note: 'simulated_trade', tokenId, side, requestedTokens: size, executedTokens: finalSize, investmentDollars, price, evPercentage, tokensAcquired })
+            }).returning({ id: trades.id });
+
+            // Registrar movimiento de bankroll
+            await db.insert(bankrollHistory).values({
+                id_modelo: idModelo,
+                id_trade: trade.id,
+                bankroll_antes: maxBankroll,
+                bankroll_despues: maxBankroll - (side === Side.BUY ? investmentDollars : -investmentDollars),
+                cambio: side === Side.BUY ? -investmentDollars : investmentDollars,
+                tipo_cambio: side === Side.BUY ? 'trade_open' : 'trade_close',
+                timestamp: new Date(),
             });
-            console.log(`[OK] Orden simulada registrada en la tabla 'trades' exitosamente.`);
+
+            console.log(`[OK] Orden simulada #${trade.id} registrada en trades`);
         } else {
             console.log(`[🔥 ENVIANDO ORDEN A MAINNET] Ejecutando orden en Polymarket...`);
 
@@ -243,29 +259,39 @@ export async function executeMarketOrder(
             );
             console.log(`[RESPUESTA CLOB L2]:`, result);
 
-            await db.insert(trades).values({
+            const [trade] = await db.insert(trades).values({
+                id_signal: signalId,
                 market_id: marketId,
-                timestamp: new Date(),
+                timestamp_entrada: new Date(),
                 tipo_operacion: side,
                 team_name: teamName,
-                tokens_acquired: tokensAcquired,
-                kelly_fraction: kellyFraction,
+                tokens_adquiridos: tokensAcquired,
+                kelly_aplicado: kellyFraction,
                 ev_percentage: evPercentage,
-                monto_apostado: investmentDollars, // Monto en Dólares ($)
+                cantidad_simulada: investmentDollars,
                 cuota_ejecutada: price,
-                status: 'EXECUTED', // Marcado como Real
+                estado_posicion: 'open',
+                ejecutado_real: true,
                 json_raw: JSON.stringify({
                     note: 'real_trade_executed',
-                    tokenId,
-                    side,
+                    tokenId, side,
                     executedTokens: finalSize,
-                    investmentDollars,
-                    price,
-                    tokensAcquired,
+                    investmentDollars, price, tokensAcquired,
                     clob_response: result
                 })
+            }).returning({ id: trades.id });
+
+            await db.insert(bankrollHistory).values({
+                id_modelo: idModelo,
+                id_trade: trade.id,
+                bankroll_antes: maxBankroll,
+                bankroll_despues: maxBankroll - (side === Side.BUY ? investmentDollars : -investmentDollars),
+                cambio: side === Side.BUY ? -investmentDollars : investmentDollars,
+                tipo_cambio: side === Side.BUY ? 'trade_open' : 'trade_close',
+                timestamp: new Date(),
             });
-            console.log(`[ÉXITO] Ejecución completada y guardada en DB.`);
+
+            console.log(`[ÉXITO] Trade real #${trade.id} guardado en DB.`);
         }
     } catch (e) {
         console.error(`[ERROR] Fallo ejecutando order:`, e);

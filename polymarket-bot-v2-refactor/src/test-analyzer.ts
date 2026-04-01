@@ -81,11 +81,18 @@ async function main() {
         clobData.midpoint,
         vigFree.homeProb,
         {
+            id_evento: targetMatch.id,
+            id_modelo: 1,
+            outcome: 'home',
             bookmaker: bookmaker.title,
+            overround: vigFree.overround,
+            liquidez_usd: 0,
+            spread: clobData.bestAsk - clobData.bestBid,
+            es_ejecutable: false,
+            razon_no_ejecutable: 'test_script',
             polymarket_bids: clobData.orderbook.bids,
             polymarket_asks: clobData.orderbook.asks,
             raw_odds: h2hMarket,
-            overround: vigFree.overround
         }
     );
 

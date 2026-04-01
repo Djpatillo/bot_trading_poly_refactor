@@ -12,11 +12,22 @@ import { signals } from '../db/schema';
 import { KELLY_CONFIG } from '../config/filters';
 
 interface SignalPayload {
+    // Contexto del evento y modelo
+    id_evento: string;
+    id_modelo: number;
+    outcome: 'home' | 'away' | 'draw';
+    // Contexto del mercado
     bookmaker: string;
+    overround: number;
+    liquidez_usd: number;
+    spread: number;
+    // Decisión del filtro
+    es_ejecutable: boolean;
+    razon_no_ejecutable: string | null;
+    // Data Lake
     polymarket_bids: any[];
     polymarket_asks: any[];
     raw_odds: any;
-    overround: number;
 }
 
 interface KellyResult {
@@ -110,7 +121,7 @@ export async function analyzeAndPersistSignal(
     polymarketPrice: number,
     realProbability: number,
     rawPayload: SignalPayload
-): Promise<KellyResult> {
+): Promise<{ kellyResult: KellyResult; signalId: number }> {
     const kellyData = calculateKelly(realProbability, polymarketPrice);
 
     console.log(`\n🧠 --- ANALIZADOR CUANTITATIVO v2 ---`);
@@ -129,32 +140,40 @@ export async function analyzeAndPersistSignal(
         console.log(`   [🔴 EV-] Sin ventaja matemática`);
     }
 
-    // Persistir en Data Lake (TODAS las señales)
-    await db.insert(signals).values({
+    // Persistir en Data Lake (TODAS las señales, ejecutables o no)
+    const [inserted] = await db.insert(signals).values({
+        id_evento: rawPayload.id_evento,
+        id_modelo: rawPayload.id_modelo,
         market_id: marketId,
-        team_name: teamName,
-        polymarket_price: polymarketPrice,
-        sgo_vig_free_prob: realProbability,
-        ev_percentage: kellyData.ev_percentage,
-        kelly_fraction: kellyData.cappedKelly, // Guardamos el Kelly final (fraccional + cap)
-        ev_positive: kellyData.ev_positive,
         timestamp: new Date(),
+        equipo_evaluado: teamName,
+        outcome: rawPayload.outcome,
+        prob_oddsapi: realProbability,
+        cuota_polymarket: polymarketPrice,
+        edge: kellyData.edge,
+        ev_calculado: kellyData.ev_percentage,
+        kelly_sugerido: kellyData.cappedKelly,
+        bookmaker_fuente: rawPayload.bookmaker,
+        overround: rawPayload.overround,
+        liquidez_usd: rawPayload.liquidez_usd,
+        spread: rawPayload.spread,
+        es_ejecutable: rawPayload.es_ejecutable,
+        razon_no_ejecutable: rawPayload.razon_no_ejecutable ?? null,
         json_raw: JSON.stringify({
-            ...rawPayload,
+            polymarket_bids: rawPayload.polymarket_bids,
+            polymarket_asks: rawPayload.polymarket_asks,
+            raw_odds: rawPayload.raw_odds,
             kelly_details: {
                 fullKelly: kellyData.fullKelly,
                 fractionalKelly: kellyData.fractionalKelly,
                 cappedKelly: kellyData.cappedKelly,
                 fraction_used: KELLY_CONFIG.fraction,
                 max_position: KELLY_CONFIG.maxPositionPercent,
-                ev_percentage: kellyData.ev_percentage,
-                ev_positive: kellyData.ev_positive,
-                edge: kellyData.edge
             }
         })
-    });
+    }).returning({ id: signals.id });
 
-    console.log(`   💾 Señal guardada en Data Lake`);
+    console.log(`   💾 Señal #${inserted.id} guardada en Data Lake (ejecutable: ${rawPayload.es_ejecutable})`);
 
-    return kellyData;
+    return { kellyResult: kellyData, signalId: inserted.id };
 }
