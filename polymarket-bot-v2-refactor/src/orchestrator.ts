@@ -192,6 +192,18 @@ export async function runOrchestratorCycle(targetSport?: SportConfig, targetEven
 
                     if (!isHomeMatch || !isAwayMatch) continue;
 
+                    // Guard para fútbol: el mercado debe ser sobre el partido concreto,
+                    // no sobre clasificación de liga, título o métricas de temporada.
+                    // Un mercado de resultado H2H siempre contiene "vs", " - " o similar.
+                    if (sport.marketType === '1x2') {
+                        const questionLower = polyMarket.question.toLowerCase();
+                        const hasMatchIndicator = ['vs', ' v ', ' - ', 'versus', 'against', 'beat', 'ganará a'].some(kw => questionLower.includes(kw));
+                        if (!hasMatchIndicator) {
+                            console.log(`   ⏭️ [SKIP] Mercado sin indicador de partido directo: "${polyMarket.question.slice(0, 70)}"`);
+                            continue;
+                        }
+                    }
+
                     matchesFound++;
                     console.log(`\n⚡ [MATCH ${sport.name}] ${home} vs ${away}`);
                     console.log(`   Oráculo: ${oddsInfo.bookmaker} | Overround: ${((realProbs.overround - 1) * 100).toFixed(2)}%`);
