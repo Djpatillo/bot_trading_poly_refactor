@@ -47,18 +47,18 @@ export const SPORTS_CONFIG: SportConfig[] = [
     enabled: true,
   },
   {
-    name: 'NHL',
-    apiKey: 'icehockey_nhl',
-    gammaSlug: 'hockey',
-    marketType: 'h2h',
-    enabled: false, // Activar en Fase 2
+    name: 'CHAMPIONS',
+    apiKey: 'soccer_uefa_champs_league',
+    gammaSlug: 'soccer',
+    marketType: '1x2',
+    enabled: true,
   },
   {
     name: 'UFC',
     apiKey: 'mma_mixed_martial_arts',
     gammaSlug: 'mma',
     marketType: 'h2h',
-    enabled: false, // Activar en Fase 2
+    enabled: true,
   },
 ];
 
