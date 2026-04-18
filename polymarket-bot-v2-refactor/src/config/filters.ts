@@ -35,21 +35,21 @@ export const SPORTS_CONFIG: SportConfig[] = [
   {
     name: 'EPL',
     apiKey: 'soccer_epl',
-    gammaSlug: 'soccer',
+    gammaSlug: 'premier-league',
     marketType: '1x2',
     enabled: true,
   },
   {
     name: 'LA_LIGA',
     apiKey: 'soccer_spain_la_liga',
-    gammaSlug: 'soccer',
+    gammaSlug: 'la-liga',
     marketType: '1x2',
     enabled: true,
   },
   {
     name: 'CHAMPIONS',
     apiKey: 'soccer_uefa_champs_league',
-    gammaSlug: 'soccer',
+    gammaSlug: 'ucl',
     marketType: '1x2',
     enabled: true,
   },
@@ -58,7 +58,7 @@ export const SPORTS_CONFIG: SportConfig[] = [
     apiKey: 'mma_mixed_martial_arts',
     gammaSlug: 'mma',
     marketType: 'h2h',
-    enabled: true,
+    enabled: false, // Polymarket no tiene mercados H2H de peleas individuales bajo slug 'mma'
   },
 ];
 
@@ -156,6 +156,124 @@ export const ORACLE_CONFIG = {
   /** Mercados a consultar */
   markets: 'h2h',
 };
+
+// ============================================
+// CONFIGURACIÓN DE MODELO (cargada desde BD)
+// ============================================
+
+export interface ModelConfig {
+  id: number;
+  nombre_estrategia: string;
+  estado: string;
+  // Filtros de probabilidad (opcionales — si ausentes, sin límite)
+  minProbability?: number;
+  maxProbability?: number;
+  // Filtros de edge/EV
+  minEdge?: number;
+  minEvPercentage?: number;
+  minKelly?: number;
+  // Filtros de liquidez
+  minLiquidityUsd?: number;
+  maxSpread?: number;
+  // Filtros de posición
+  maxPositionsPerMarket?: number;
+  // Parámetros Kelly estándar
+  kellyFraction?: number;
+  maxPositionPercent?: number;
+  // Parámetros Kelly variable (modelo 4)
+  kellyFractionNormal?: number;
+  kellyFractionExtreme?: number;
+  minEdgeNormal?: number;
+  minEdgeExtreme?: number;
+  extremeThresholdLow?: number;
+  extremeThresholdHigh?: number;
+  oracle?: string;
+}
+
+/**
+ * Devuelve los parámetros de Kelly correctos para un modelo y probabilidad dados.
+ * El modelo 4 usa fracciones distintas según si la prob es extrema o central.
+ */
+export function getKellyParamsForModel(
+  config: ModelConfig,
+  probability: number
+): { fraction: number; maxPositionPercent: number } {
+  if (config.kellyFractionNormal !== undefined) {
+    const isExtreme =
+      probability < (config.extremeThresholdLow ?? 0.20) ||
+      probability > (config.extremeThresholdHigh ?? 0.80);
+    return {
+      fraction: isExtreme
+        ? (config.kellyFractionExtreme ?? 0.15)
+        : (config.kellyFractionNormal ?? 0.25),
+      maxPositionPercent: config.maxPositionPercent ?? KELLY_CONFIG.maxPositionPercent,
+    };
+  }
+  return {
+    fraction: config.kellyFraction ?? KELLY_CONFIG.fraction,
+    maxPositionPercent: config.maxPositionPercent ?? KELLY_CONFIG.maxPositionPercent,
+  };
+}
+
+/**
+ * Valida si una señal pasa los filtros de un modelo concreto.
+ * Reemplaza passesQualityFilters para el flujo multi-modelo.
+ */
+export function passesModelFilters(
+  probability: number,
+  edge: number,
+  evPercentage: number,
+  kelly: number,
+  liquidityUsd: number,
+  spread: number,
+  currentPositionsInMarket: number,
+  config: ModelConfig
+): { passes: boolean; reason?: string } {
+
+  // Edge efectivo: el modelo 4 varía según si la prob es extrema
+  let effectiveMinEdge = config.minEdge ?? 0;
+  if (config.minEdgeNormal !== undefined) {
+    const isExtreme =
+      probability < (config.extremeThresholdLow ?? 0.20) ||
+      probability > (config.extremeThresholdHigh ?? 0.80);
+    effectiveMinEdge = isExtreme
+      ? (config.minEdgeExtreme ?? 0.05)
+      : (config.minEdgeNormal ?? 0.03);
+  }
+
+  if (config.minProbability !== undefined && probability < config.minProbability) {
+    return { passes: false, reason: `Prob muy baja: ${(probability * 100).toFixed(1)}% < ${config.minProbability * 100}%` };
+  }
+  if (config.maxProbability !== undefined && probability > config.maxProbability) {
+    return { passes: false, reason: `Prob muy alta: ${(probability * 100).toFixed(1)}% > ${config.maxProbability * 100}%` };
+  }
+  if (edge < effectiveMinEdge) {
+    return { passes: false, reason: `Edge insuficiente: ${(edge * 100).toFixed(2)}% < ${(effectiveMinEdge * 100).toFixed(0)}%` };
+  }
+  if (config.minEvPercentage !== undefined && evPercentage < config.minEvPercentage) {
+    return { passes: false, reason: `EV% insuficiente: ${(evPercentage * 100).toFixed(2)}%` };
+  }
+  if (config.minKelly !== undefined && kelly < config.minKelly) {
+    return { passes: false, reason: `Kelly muy bajo: ${(kelly * 100).toFixed(2)}%` };
+  }
+
+  const minLiq = config.minLiquidityUsd ?? QUALITY_FILTERS.minLiquidityUsd;
+  if (liquidityUsd < minLiq) {
+    return { passes: false, reason: `Liquidez insuficiente: $${liquidityUsd.toFixed(0)} < $${minLiq}` };
+  }
+
+  const maxSpr = config.maxSpread ?? QUALITY_FILTERS.maxSpread;
+  if (spread > maxSpr) {
+    return { passes: false, reason: `Spread muy alto: ${(spread * 100).toFixed(1)}%` };
+  }
+
+  const maxPos = config.maxPositionsPerMarket ?? QUALITY_FILTERS.maxPositionsPerMarket;
+  if (currentPositionsInMarket >= maxPos) {
+    return { passes: false, reason: `Ya existe posición en este mercado (máx: ${maxPos})` };
+  }
+
+  return { passes: true };
+}
 
 /**
  * Valida si una señal pasa todos los filtros de calidad

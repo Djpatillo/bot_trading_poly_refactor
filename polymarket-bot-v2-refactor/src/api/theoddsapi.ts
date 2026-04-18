@@ -149,6 +149,131 @@ export function normalizeTeamName(name: string): string {
     return name;
 }
 
+// --- 1b. DICCIONARIO POLYMARKET → THE ODDS API ---
+// Mapeo de nombres exactos de event_title de Polymarket a nombres de TheOddsAPI.
+// Fuente: inspeccion directa de ambas APIs.
+export const POLYMARKET_TO_ODDS: Record<string, string> = {
+    // EPL
+    'Manchester City FC': 'Manchester City',
+    'Crystal Palace FC': 'Crystal Palace',
+    'Arsenal FC': 'Arsenal',
+    'AFC Bournemouth': 'Bournemouth',
+    'Brentford FC': 'Brentford',
+    'Everton FC': 'Everton',
+    'Burnley FC': 'Burnley',
+    'Brighton & Hove Albion FC': 'Brighton and Hove Albion',
+    'Liverpool FC': 'Liverpool',
+    'Fulham FC': 'Fulham',
+    'Sunderland AFC': 'Sunderland',
+    'Tottenham Hotspur FC': 'Tottenham Hotspur',
+    'Nottingham Forest FC': 'Nottingham Forest',
+    'Aston Villa FC': 'Aston Villa',
+    'Chelsea FC': 'Chelsea',
+    'Manchester United FC': 'Manchester United',
+    'Leeds United FC': 'Leeds United',
+    'Newcastle United FC': 'Newcastle United',
+    'Wolverhampton Wanderers FC': 'Wolverhampton Wanderers',
+    'West Ham United FC': 'West Ham United',
+    'Ipswich Town FC': 'Ipswich Town',
+    'Leicester City FC': 'Leicester City',
+
+    // La Liga
+    'Real Sociedad de Fútbol': 'Real Sociedad',
+    'Deportivo Alavés': 'Alavés',
+    'Elche CF': 'Elche CF',
+    'Valencia CF': 'Valencia',
+    'FC Barcelona': 'Barcelona',
+    'RCD Espanyol de Barcelona': 'Espanyol',
+    'Sevilla FC': 'Sevilla',
+    'Club Atlético de Madrid': 'Atlético Madrid',
+    'CA Osasuna': 'CA Osasuna',
+    'Real Betis Balompié': 'Real Betis',
+    'RCD Mallorca': 'Mallorca',
+    'Rayo Vallecano de Madrid': 'Rayo Vallecano',
+    'RC Celta de Vigo': 'Celta Vigo',
+    'Real Oviedo': 'Oviedo',
+    'Athletic Club': 'Athletic Bilbao',
+    'Villarreal CF': 'Villarreal',
+    'Levante UD': 'Levante',
+    'Getafe CF': 'Getafe',
+    'Real Madrid CF': 'Real Madrid',
+    'Girona FC': 'Girona',
+    'UD Las Palmas': 'Las Palmas',
+    'CD Leganés': 'Leganes',
+    'Real Valladolid CF': 'Real Valladolid',
+
+    // UCL
+    'Paris Saint-Germain FC': 'Paris Saint Germain',
+    'FC Bayern München': 'Bayern Munich',
+    'Sporting CP': 'Sporting Lisbon',
+    'Inter Milan': 'Inter Milan',
+    'AC Milan': 'AC Milan',
+    'Juventus FC': 'Juventus',
+    'SSC Napoli': 'Napoli',
+    'Borussia Dortmund': 'Borussia Dortmund',
+    'RB Leipzig': 'RB Leipzig',
+    'Bayer 04 Leverkusen': 'Bayer Leverkusen',
+    'FC Porto': 'Porto',
+    'SL Benfica': 'Benfica',
+    'Celtic FC': 'Celtic',
+    'PSV Eindhoven': 'PSV Eindhoven',
+    'Club Brugge KV': 'Club Brugge',
+    'Feyenoord': 'Feyenoord',
+
+    // NBA (Polymarket usa solo nickname, TheOddsAPI usa nombre completo)
+    'Magic': 'Orlando Magic',
+    'Celtics': 'Boston Celtics',
+    'Wizards': 'Washington Wizards',
+    'Cavaliers': 'Cleveland Cavaliers',
+    'Pistons': 'Detroit Pistons',
+    'Pacers': 'Indiana Pacers',
+    'Hawks': 'Atlanta Hawks',
+    'Heat': 'Miami Heat',
+    'Hornets': 'Charlotte Hornets',
+    'Knicks': 'New York Knicks',
+    'Bucks': 'Milwaukee Bucks',
+    '76ers': 'Philadelphia 76ers',
+    'Nets': 'Brooklyn Nets',
+    'Raptors': 'Toronto Raptors',
+    'Bulls': 'Chicago Bulls',
+    'Mavericks': 'Dallas Mavericks',
+    'Grizzlies': 'Memphis Grizzlies',
+    'Rockets': 'Houston Rockets',
+    'Pelicans': 'New Orleans Pelicans',
+    'Timberwolves': 'Minnesota Timberwolves',
+    'Suns': 'Phoenix Suns',
+    'Thunder': 'Oklahoma City Thunder',
+    'Nuggets': 'Denver Nuggets',
+    'Spurs': 'San Antonio Spurs',
+    'Jazz': 'Utah Jazz',
+    'Warriors': 'Golden State Warriors',
+    'Clippers': 'Los Angeles Clippers',
+    'Kings': 'Sacramento Kings',
+    'Trail Blazers': 'Portland Trail Blazers',
+    'Lakers': 'Los Angeles Lakers',
+};
+
+/**
+ * Convierte un nombre de equipo tal como aparece en el event_title de Polymarket
+ * al nombre canónico que usa TheOddsAPI.
+ */
+export function normalizePolymarketName(polyName: string): string {
+    return POLYMARKET_TO_ODDS[polyName] ?? polyName;
+}
+
+/**
+ * Extrae los dos equipos de un event_title de Polymarket.
+ * Formato esperado: "TeamA FC vs. TeamB FC" (con posibles sufijos como "- More Markets").
+ * Devuelve null si el título no tiene el formato esperado.
+ */
+export function parseEventTitle(title: string): [string, string] | null {
+    // Eliminar sufijos de mercados adicionales
+    const cleaned = title.replace(/\s+-\s+.+$/, '').trim();
+    const parts = cleaned.split(/\s+vs\.\s+/i);
+    if (parts.length !== 2) return null;
+    return [parts[0].trim(), parts[1].trim()];
+}
+
 // --- 2. CÁLCULO DE PROBABILIDAD VIG-FREE ---
 /**
  * Convierte cuotas decimales a probabilidades implícitas y elimina el Vig.
@@ -196,7 +321,7 @@ export async function fetchTheOddsApiData(
     options: TheOddsApiOptions = {}
 ) {
     const API_KEY = (process.env.THE_ODDS_API_KEY || process.env.SGO_API_KEY || '').replace(/"/g, '');
-    const MAX_API_CALLS_PER_DAY = parseInt(process.env.MAX_API_CALLS_PER_DAY || '50', 10);
+    const MAX_API_CALLS_PER_DAY = parseInt(process.env.MAX_API_CALLS_PER_DAY || '15', 10);
 
     if (!API_KEY) {
         throw new Error("❌ THE_ODDS_API_KEY no configurada en .env");

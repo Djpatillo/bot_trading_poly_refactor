@@ -40,10 +40,23 @@ export async function fetchActiveSportsMarkets(): Promise<ParsedMarket[]> {
             const events: any[] = await response.json();
 
             for (const event of events) {
+                // Solo procesar eventos de partidos directos (con 'vs.' en el título)
+                // Filtra futuros de temporada, mercados de campeón de liga, etc.
+                const eventTitle: string = event.title || '';
+                const eventTitleLower = eventTitle.toLowerCase();
+                if (!eventTitleLower.includes(' vs.') && !eventTitleLower.includes(' vs ')) continue;
+
+                // Filtrar eventos de mercados adicionales (Halftime, Exact Score, etc.)
+                // Solo nos interesan los eventos de resultado principal del partido
+                if (/\s+-\s+(Halftime Result|Exact Score|More Markets|Player Props|Total Corners)/i.test(eventTitle)) continue;
+
                 const markets = event.markets || [];
 
                 for (const market of markets) {
-                    // Polymarket a veces devuelve outcomes y clobTokenIds como strings stringificados de JSON
+                    if (!market.active || market.closed) continue;
+
+                    // Parsear outcomes primero para determinar el tipo de mercado
+                    // (binario Yes/No vs. nombres de equipo) y aplicar el filtro adecuado
                     let parsedOutcomes = market.outcomes;
                     if (typeof market.outcomes === 'string') {
                         try { parsedOutcomes = JSON.parse(market.outcomes); } catch (e) { }
@@ -55,8 +68,21 @@ export async function fetchActiveSportsMarkets(): Promise<ParsedMarket[]> {
                     }
 
                     const isBinary = Array.isArray(parsedOutcomes) && parsedOutcomes.length === 2;
+                    if (!isBinary) continue;
 
-                    if (!isBinary || !market.active || market.closed) continue;
+                    const outcomesLower = (parsedOutcomes as string[]).map((o: string) => o.toLowerCase());
+                    const isBinaryYesNo = outcomesLower.includes('yes') && outcomesLower.includes('no');
+                    const question: string = market.question || '';
+
+                    if (isBinaryYesNo) {
+                        // Fútbol (Yes/No): solo mercados de victoria directa
+                        // "Will X win?" o "Will X win on DATE?" (cualquier formato de fecha)
+                        if (!/^Will .+ win(\s+on\s+.+)?\?$/i.test(question)) continue;
+                    } else {
+                        // NBA y otros con outcomes de nombre de equipo: excluir
+                        // mitad de partido, spreads y over/under; mantener moneyline principal
+                        if (/\b(1H|2H|Halftime|Half[\s-]?Time|Spread|O\/U|Total|Over\/Under|Quarter|First\s+Half|Second\s+Half)\b/i.test(question)) continue;
+                    }
 
                     let tokenIdYes = '';
                     let tokenIdNo = '';
@@ -78,14 +104,16 @@ export async function fetchActiveSportsMarkets(): Promise<ParsedMarket[]> {
 
                     parsedMarkets.push({
                         id: market.conditionId,
-                        sport: slug, // slug crudo: 'nba', 'soccer', 'hockey', 'mma'
+                        sport: slug, // slug crudo: 'nba', 'premier-league', 'ucl', 'la-liga', 'mma'
                         question: market.question,
                         active: market.active,
                         closed: market.closed,
                         condition_id: market.conditionId,
                         token_id_yes: tokenIdYes,
                         token_id_no: tokenIdNo,
-                        json_raw: JSON.stringify(market)
+                        // event_title contiene ambos equipos ("Arsenal FC vs. AFC Bournemouth")
+                        // necesario porque la pregunta del mercado solo menciona un equipo
+                        json_raw: JSON.stringify({ ...market, event_title: event.title || '' })
                     });
                 }
             }

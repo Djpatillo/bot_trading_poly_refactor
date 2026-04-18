@@ -53,7 +53,12 @@ interface KellyResult {
  * @param price Precio del token en Polymarket (0.01 a 0.99)
  * @returns Objeto con todos los valores de Kelly calculados
  */
-export function calculateKelly(p: number, price: number): KellyResult {
+export function calculateKelly(
+    p: number,
+    price: number,
+    fraction: number = KELLY_CONFIG.fraction,
+    maxPositionPercent: number = KELLY_CONFIG.maxPositionPercent
+): KellyResult {
     // Validaciones
     if (price <= 0 || price >= 1) {
         return { 
@@ -95,11 +100,11 @@ export function calculateKelly(p: number, price: number): KellyResult {
     // Si Kelly < 0, no hay ventaja
     if (fullKelly < 0) fullKelly = 0;
 
-    // Aplicar fracción conservadora (25%)
-    const fractionalKelly = fullKelly * KELLY_CONFIG.fraction;
+    // Aplicar fracción conservadora (usa parámetro del modelo)
+    const fractionalKelly = fullKelly * fraction;
 
-    // Aplicar cap máximo (3% del bankroll)
-    const cappedKelly = Math.min(fractionalKelly, KELLY_CONFIG.maxPositionPercent);
+    // Aplicar cap máximo (usa parámetro del modelo)
+    const cappedKelly = Math.min(fractionalKelly, maxPositionPercent);
 
     return {
         fullKelly,
@@ -120,24 +125,28 @@ export async function analyzeAndPersistSignal(
     teamName: string,
     polymarketPrice: number,
     realProbability: number,
-    rawPayload: SignalPayload
+    rawPayload: SignalPayload,
+    kellyParams: { fraction: number; maxPositionPercent: number } = { fraction: KELLY_CONFIG.fraction, maxPositionPercent: KELLY_CONFIG.maxPositionPercent },
+    verbose: boolean = true
 ): Promise<{ kellyResult: KellyResult; signalId: number }> {
-    const kellyData = calculateKelly(realProbability, polymarketPrice);
+    const kellyData = calculateKelly(realProbability, polymarketPrice, kellyParams.fraction, kellyParams.maxPositionPercent);
 
-    console.log(`\n🧠 --- ANALIZADOR CUANTITATIVO v2 ---`);
-    console.log(`   Equipo: ${teamName}`);
-    console.log(`   Precio Polymarket: $${polymarketPrice.toFixed(3)} (${(polymarketPrice * 100).toFixed(1)}% implícito)`);
-    console.log(`   Prob Real (${rawPayload.bookmaker}): ${(realProbability * 100).toFixed(1)}%`);
-    console.log(`   Edge: ${(kellyData.edge * 100).toFixed(2)}%`);
+    if (verbose) {
+        console.log(`\n🧠 --- ANALIZADOR CUANTITATIVO v2 ---`);
+        console.log(`   Equipo: ${teamName}`);
+        console.log(`   Precio Polymarket: $${polymarketPrice.toFixed(3)} (${(polymarketPrice * 100).toFixed(1)}% implícito)`);
+        console.log(`   Prob Real (${rawPayload.bookmaker}): ${(realProbability * 100).toFixed(1)}%`);
+        console.log(`   Edge: ${(kellyData.edge * 100).toFixed(2)}%`);
 
-    if (kellyData.ev_positive) {
-        console.log(`   [🟢 EV+] Ineficiencia detectada`);
-        console.log(`      EV: +${(kellyData.ev_percentage * 100).toFixed(2)}%`);
-        console.log(`      Full Kelly: ${(kellyData.fullKelly * 100).toFixed(2)}%`);
-        console.log(`      Kelly Fraccional (${KELLY_CONFIG.fraction * 100}%): ${(kellyData.fractionalKelly * 100).toFixed(2)}%`);
-        console.log(`      Kelly Final (cap ${KELLY_CONFIG.maxPositionPercent * 100}%): ${(kellyData.cappedKelly * 100).toFixed(2)}%`);
-    } else {
-        console.log(`   [🔴 EV-] Sin ventaja matemática`);
+        if (kellyData.ev_positive) {
+            console.log(`   [🟢 EV+] Ineficiencia detectada`);
+            console.log(`      EV: +${(kellyData.ev_percentage * 100).toFixed(2)}%`);
+            console.log(`      Full Kelly: ${(kellyData.fullKelly * 100).toFixed(2)}%`);
+            console.log(`      Kelly Fraccional (${(kellyParams.fraction * 100).toFixed(0)}%): ${(kellyData.fractionalKelly * 100).toFixed(2)}%`);
+            console.log(`      Kelly Final (cap ${(kellyParams.maxPositionPercent * 100).toFixed(0)}%): ${(kellyData.cappedKelly * 100).toFixed(2)}%`);
+        } else {
+            console.log(`   [🔴 EV-] Sin ventaja matemática`);
+        }
     }
 
     // Persistir en Data Lake (TODAS las señales, ejecutables o no)
@@ -173,7 +182,9 @@ export async function analyzeAndPersistSignal(
         })
     }).returning({ id: signals.id });
 
-    console.log(`   💾 Señal #${inserted.id} guardada en Data Lake (ejecutable: ${rawPayload.es_ejecutable})`);
+    if (verbose) {
+        console.log(`   💾 Señal #${inserted.id} guardada en Data Lake (ejecutable: ${rawPayload.es_ejecutable})`);
+    }
 
     return { kellyResult: kellyData, signalId: inserted.id };
 }
