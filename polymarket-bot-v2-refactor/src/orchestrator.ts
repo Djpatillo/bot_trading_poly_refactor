@@ -258,8 +258,14 @@ export async function runOrchestratorCycle(targetSport?: SportConfig, targetEven
                             const prob = isHome ? realProbs.homeProb : realProbs.awayProb;
                             console.log(`   📌 [Binario] YES → ${teamName}`);
                             evaluationTargets.push({ name: teamName, prob, tokenId: polyTokens[yesTokenIndex], outcome: isHome ? 'home' : 'away' });
+                        } else if (pt1InQuestion && pt2InQuestion && questionLower.includes('draw')) {
+                            // Mercado de empate: YES = Draw
+                            if (realProbs.drawProb === undefined) continue; // guard: solo deportes 1x2
+                            const yesTokenIndex = outcomesLower.indexOf('yes');
+                            console.log(`   📌 [Binario] YES → Draw`);
+                            evaluationTargets.push({ name: 'Draw', prob: realProbs.drawProb, tokenId: polyTokens[yesTokenIndex], outcome: 'draw' });
                         } else {
-                            // Ambos en la pregunta (mercado de empate, etc.) o ninguno → saltar
+                            // Ninguno de los equipos en la pregunta, o formato no reconocido → saltar
                             continue;
                         }
                     } else {

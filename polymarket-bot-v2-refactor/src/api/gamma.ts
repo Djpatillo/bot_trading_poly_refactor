@@ -75,9 +75,10 @@ export async function fetchActiveSportsMarkets(): Promise<ParsedMarket[]> {
                     const question: string = market.question || '';
 
                     if (isBinaryYesNo) {
-                        // Fútbol (Yes/No): solo mercados de victoria directa
-                        // "Will X win?" o "Will X win on DATE?" (cualquier formato de fecha)
-                        if (!/^Will .+ win(\s+on\s+.+)?\?$/i.test(question)) continue;
+                        // Fútbol (Yes/No): victoria directa o empate
+                        const isWinMarket  = /^Will .+ win(\s+on\s+.+)?\?$/i.test(question);
+                        const isDrawMarket = /\bdraw\b/i.test(question);
+                        if (!isWinMarket && !isDrawMarket) continue;
                     } else {
                         // NBA y otros con outcomes de nombre de equipo: excluir
                         // mitad de partido, spreads y over/under; mantener moneyline principal
