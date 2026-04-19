@@ -36,8 +36,8 @@ const ET_TIMEZONE = 'America/New_York';
 const DAILY_BUDGET = 15;
 const EMERGENCY_BUDGET = 3;         // Reserva dentro del presupuesto total
 const SENTINEL_THRESHOLD = 0.04;    // 4% de movimiento en Polymarket para disparar emergencia
-const SOCCER_OFFSET_MIN = 55;       // T-55min para fútbol (post-alineación)
-const NBA_OFFSET_MIN = 40;          // T-40min para NBA/NHL (post-injury report)
+const SOCCER_OFFSET_MIN = 58;       // T-58min para fútbol (post-alineación ~T-60min)
+const NBA_OFFSET_MIN = 28;          // T-28min para NBA (alineaciones ~T-30min)
 
 let dailyCallsUsed = 0;
 let emergencyCallsUsed = 0;
