@@ -14,6 +14,8 @@
  */
 
 import schedule from 'node-schedule';
+import fs from 'fs';
+import path from 'path';
 import dayjs from 'dayjs';
 import utc from 'dayjs/plugin/utc';
 import timezone from 'dayjs/plugin/timezone';
@@ -39,6 +41,20 @@ const NBA_OFFSET_MIN = 40;          // T-40min para NBA/NHL (post-injury report)
 
 let dailyCallsUsed = 0;
 let emergencyCallsUsed = 0;
+
+function syncBudgetFromFile() {
+    const counterFile = path.resolve(__dirname, '../.theoddsapi_usage.json');
+    const todayStr = new Date().toISOString().split('T')[0];
+    try {
+        if (fs.existsSync(counterFile)) {
+            const data = JSON.parse(fs.readFileSync(counterFile, 'utf-8'));
+            if (data.date === todayStr) {
+                dailyCallsUsed = data.count;
+                console.log(`📊 [BUDGET] Sincronizado desde disco: ${dailyCallsUsed}/${DAILY_BUDGET} llamadas usadas hoy`);
+            }
+        }
+    } catch (e) { /* fichero corrupto o ausente → empieza en 0 */ }
+}
 
 function canMakeCall(): boolean {
     if (dailyCallsUsed >= DAILY_BUDGET) {
@@ -256,6 +272,7 @@ schedule.scheduleJob({ hour: 8, minute: 30, tz: ET_TIMEZONE }, runMasterJob);
 // Sentinel cada 5 minutos
 schedule.scheduleJob('*/5 * * * *', runSentinel);
 
-// Bootstrap: ejecutar al arrancar
+// Bootstrap: sincronizar presupuesto desde disco y arrancar
+syncBudgetFromFile();
 runMasterJob();
 runSentinel();
