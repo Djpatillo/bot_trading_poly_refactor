@@ -25,7 +25,7 @@ export const marketPriceCache: Map<string, {
 }> = new Map();
 import { eq, and } from 'drizzle-orm';
 import { db } from './db';
-import { markets, trades, evento, modelo as modeloTable } from './db/schema';
+import { trades, signals, evento, modelo as modeloTable } from './db/schema';
 
 
 dotenv.config();
@@ -309,30 +309,13 @@ export async function runOrchestratorCycle(targetSport?: SportConfig, targetEven
                         console.log(`   Probs: Local ${(realProbs.homeProb * 100).toFixed(1)}% | Empate ${(realProbs.drawProb * 100).toFixed(1)}% | Visitante ${(realProbs.awayProb * 100).toFixed(1)}%`);
                     }
 
-                    // Persistir mercado en DB
-                    await db.insert(markets).values({
-                        id: polyMarket.condition_id,
-                        sport: sport.name,
-                        active: polyMarket.active,
-                        closed: polyMarket.closed,
-                        condition_id: polyMarket.condition_id,
-                        token_id_yes: polyTokens[0] || 'UNKNOWN_YES',
-                        token_id_no: polyTokens[1] || 'UNKNOWN_NO',
-                        json_raw: polyMarket.json_raw
-                    }).onConflictDoNothing();
-
-                    // Persistir evento en DB (fuente de verdad del mundo real)
+                    // Persistir evento en DB
                     await db.insert(evento).values({
                         id: event.id,
-                        deporte: sport.apiKey,
                         liga: sport.name,
                         equipo_local: home,
                         equipo_visitante: away,
                         fecha_tipoff: new Date(event.commence_time),
-                        estado: 'scheduled',
-                        polymarket_condition_id: polyMarket.condition_id,
-                        created_at: new Date(),
-                        updated_at: new Date(),
                     }).onConflictDoNothing();
 
                     // Evaluar cada lado del mercado contra todos los modelos
@@ -374,13 +357,15 @@ export async function runOrchestratorCycle(targetSport?: SportConfig, targetEven
                             let currentPositions = 0;
                             let balanceTokens = 0;
                             if (isActiveModel) {
-                                const existingTrades = await db.select().from(trades).where(
-                                    and(
-                                        eq(trades.market_id, polyMarket.condition_id),
-                                        eq(trades.team_name, target.name)
-                                    )
-                                );
-                                currentPositions = existingTrades.filter(t => t.tipo_operacion === 'BUY').length;
+                                const existingTrades = await db
+                                    .select({ tokens_adquiridos: trades.tokens_adquiridos })
+                                    .from(trades)
+                                    .innerJoin(signals, eq(trades.id_signal, signals.id))
+                                    .where(and(
+                                        eq(signals.id_evento, event.id),
+                                        eq(signals.equipo_evaluado, target.name)
+                                    ));
+                                currentPositions = existingTrades.filter(t => t.tokens_adquiridos > 0).length;
                                 balanceTokens = existingTrades.reduce((sum, t) => sum + t.tokens_adquiridos, 0);
                             }
 
@@ -390,27 +375,18 @@ export async function runOrchestratorCycle(targetSport?: SportConfig, targetEven
                             );
 
                             const { kellyResult, signalId } = await analyzeAndPersistSignal(
-                                polyMarket.condition_id,
                                 target.name,
                                 ob.midpoint,
                                 target.prob,
                                 {
                                     id_evento: event.id,
                                     id_modelo: modeloRow.id,
-                                    outcome: target.outcome,
-                                    bookmaker: oddsInfo.bookmaker,
-                                    overround: realProbs.overround,
-                                    liquidez_usd: askLiquidity,
-                                    spread,
-                                    es_ejecutable: filterResult.passes,
-                                    razon_no_ejecutable: filterResult.passes ? null : (filterResult.reason ?? null),
+                                    equipo_local: home,
+                                    equipo_visitante: away,
                                     trigger,
-                                    polymarket_bids: ob.orderbook.bids,
-                                    polymarket_asks: ob.orderbook.asks,
-                                    raw_odds: oddsInfo,
                                 },
                                 kellyParams,
-                                isActiveModel // verbose: log completo solo para el modelo activo
+                                isActiveModel
                             );
 
                             signalsGenerated++;
@@ -450,9 +426,10 @@ export async function runOrchestratorCycle(targetSport?: SportConfig, targetEven
                                     await executeMarketOrder(
                                         clobClient, target.tokenId, Side.BUY, tokenAmount, ob.bestAsk,
                                         polyMarket.condition_id, activeKellyResult.ev_percentage,
-                                        MAX_BANKROLL, target.name, activeKellyResult.cappedKelly,
+                                        MAX_BANKROLL, home, away, activeKellyResult.cappedKelly,
                                         activeSignalId, ID_MODELO_ACTIVO, trigger
                                     );
+                                    await db.update(signals).set({ trade: true }).where(eq(signals.id, activeSignalId));
                                     tradesExecuted++;
                                 } else {
                                     console.log(`      ⏭️ [HOLD] Ya existe posición (${activeCurrentPositions}). Sin Average Down.`);
@@ -470,7 +447,7 @@ export async function runOrchestratorCycle(targetSport?: SportConfig, targetEven
                                 await executeMarketOrder(
                                     clobClient, target.tokenId, Side.SELL, activeBalanceTokens, bestBid,
                                     polyMarket.condition_id, ((bestBid - target.prob) / target.prob),
-                                    MAX_BANKROLL, target.name, 0, activeSignalId, ID_MODELO_ACTIVO, trigger
+                                    MAX_BANKROLL, home, away, 0, activeSignalId, ID_MODELO_ACTIVO, trigger
                                 );
                                 tradesExecuted++;
                             }

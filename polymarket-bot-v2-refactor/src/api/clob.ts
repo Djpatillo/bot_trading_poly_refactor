@@ -2,7 +2,7 @@ import { ClobClient, Side, OrderType } from '@polymarket/clob-client';
 import { Wallet, providers } from 'ethers';
 import dotenv from 'dotenv';
 import { db } from '../db';
-import { orderbookSnapshots, trades, bankrollHistory } from '../db/schema';
+import { trades } from '../db/schema';
 import readline from 'readline';
 
 dotenv.config();
@@ -77,33 +77,13 @@ export async function getAndLogOrderbook(clobClient: ClobClient, tokenId: string
         const orderbook = await clobClient.getOrderBook(tokenId);
 
         if (orderbook.asks.length === 0) {
-            console.warn(`   ⏳ [Orderbook Vacío] Sin liquidez de venta (Asks) para token ${tokenId}. Registrando descarte.`);
-            await db.insert(orderbookSnapshots).values({
-                market_id: marketId,
-                timestamp: new Date(),
-                json_raw: JSON.stringify({ error: "NO_ASK_LIQUIDITY", tokenId, bids: orderbook.bids, asks: orderbook.asks })
-            });
+            console.warn(`   ⏳ [Orderbook Vacío] Sin liquidez de venta (Asks) para token ${tokenId}.`);
             return null;
         }
 
-        // Garantizar que cogemos el MEJOR bid (más alto) y el MEJOR ask (más bajo) escaneando el array completo
         const bestBid = orderbook.bids.length > 0 ? Math.max(...orderbook.bids.map(b => parseFloat(b.price))) : 0;
         const bestAsk = Math.min(...orderbook.asks.map(a => parseFloat(a.price)));
-        const midpoint = bestAsk; // USAMOS BEST ASK COMO PRECIO DE EJECUCIÓN REAL (NO MÁS 0.500 SIMULADO)
-
-        // Guardar Snapshot crudo en la base de datos Data Lake
-        await db.insert(orderbookSnapshots).values({
-            market_id: marketId,
-            timestamp: new Date(),
-            json_raw: JSON.stringify({
-                tokenId,
-                midpoint,
-                bestBid,
-                bestAsk,
-                bids: orderbook.bids,
-                asks: orderbook.asks
-            })
-        });
+        const midpoint = bestAsk;
 
         return {
             orderbook,
@@ -143,7 +123,8 @@ export async function executeMarketOrder(
     marketId: string,
     evPercentage: number,
     maxBankroll: number,
-    teamName: string,
+    equipo_local: string,
+    equipo_visitante: string,
     kellyFraction: number,
     signalId: number,
     idModelo: number = 1,
@@ -210,37 +191,21 @@ export async function executeMarketOrder(
             console.log(`[SIMULACIÓN] Guardando orden simulada en DB...`);
             const [trade] = await db.insert(trades).values({
                 id_signal: signalId,
-                market_id: marketId,
-                timestamp_entrada: new Date(),
-                tipo_operacion: side,
-                team_name: teamName,
+                id_modelo: idModelo,
+                timestamp: new Date(),
+                equipo_local,
+                equipo_visitante,
                 tokens_adquiridos: tokensAcquired,
                 kelly_aplicado: kellyFraction,
-                ev_percentage: evPercentage,
                 cantidad_simulada: investmentDollars,
                 cuota_ejecutada: price,
-                estado_posicion: 'open',
-                ejecutado_real: false,
                 trigger,
-                json_raw: JSON.stringify({ note: 'simulated_trade', tokenId, side, requestedTokens: size, executedTokens: finalSize, investmentDollars, price, evPercentage, tokensAcquired })
             }).returning({ id: trades.id });
-
-            // Registrar movimiento de bankroll
-            await db.insert(bankrollHistory).values({
-                id_modelo: idModelo,
-                id_trade: trade.id,
-                bankroll_antes: maxBankroll,
-                bankroll_despues: maxBankroll - (side === Side.BUY ? investmentDollars : -investmentDollars),
-                cambio: side === Side.BUY ? -investmentDollars : investmentDollars,
-                tipo_cambio: side === Side.BUY ? 'trade_open' : 'trade_close',
-                timestamp: new Date(),
-            });
 
             console.log(`[OK] Orden simulada #${trade.id} registrada en trades`);
         } else {
             console.log(`[🔥 ENVIANDO ORDEN A MAINNET] Ejecutando orden en Polymarket...`);
 
-            // Construir la orden usando el estándar L2
             const market = await clobClient.getMarket(marketId);
             const tickSize = String(market.minimum_tick_size);
             const negRisk = market.neg_risk;
@@ -263,36 +228,16 @@ export async function executeMarketOrder(
 
             const [trade] = await db.insert(trades).values({
                 id_signal: signalId,
-                market_id: marketId,
-                timestamp_entrada: new Date(),
-                tipo_operacion: side,
-                team_name: teamName,
+                id_modelo: idModelo,
+                timestamp: new Date(),
+                equipo_local,
+                equipo_visitante,
                 tokens_adquiridos: tokensAcquired,
                 kelly_aplicado: kellyFraction,
-                ev_percentage: evPercentage,
                 cantidad_simulada: investmentDollars,
                 cuota_ejecutada: price,
-                estado_posicion: 'open',
-                ejecutado_real: true,
                 trigger,
-                json_raw: JSON.stringify({
-                    note: 'real_trade_executed',
-                    tokenId, side,
-                    executedTokens: finalSize,
-                    investmentDollars, price, tokensAcquired,
-                    clob_response: result
-                })
             }).returning({ id: trades.id });
-
-            await db.insert(bankrollHistory).values({
-                id_modelo: idModelo,
-                id_trade: trade.id,
-                bankroll_antes: maxBankroll,
-                bankroll_despues: maxBankroll - (side === Side.BUY ? investmentDollars : -investmentDollars),
-                cambio: side === Side.BUY ? -investmentDollars : investmentDollars,
-                tipo_cambio: side === Side.BUY ? 'trade_open' : 'trade_close',
-                timestamp: new Date(),
-            });
 
             console.log(`[ÉXITO] Trade real #${trade.id} guardado en DB.`);
         }

@@ -11,8 +11,6 @@
 import fetch from 'node-fetch';
 import fs from 'fs';
 import path from 'path';
-import { db } from '../db';
-import { circuitBreakerLogs } from '../db/schema';
 import { ORACLE_CONFIG } from '../config/filters';
 
 // --- 1. RESOLUCIÓN DE NOMBRES (Diccionario) ---
@@ -350,19 +348,6 @@ export async function fetchTheOddsApiData(
 
     if (usageData.count >= MAX_API_CALLS_PER_DAY) {
         console.error(`\n🛑 [CIRCUIT BREAKER] Límite diario alcanzado (${usageData.count}/${MAX_API_CALLS_PER_DAY}).`);
-
-        await db.insert(circuitBreakerLogs).values({
-            timestamp: new Date(),
-            json_raw: JSON.stringify({
-                event: "CIRCUIT_BREAKER_TRIPPED",
-                sport,
-                bookmakers,
-                usage_count: usageData.count,
-                max_limit: MAX_API_CALLS_PER_DAY,
-                date: todayStr
-            })
-        });
-
         return null;
     }
 
@@ -398,17 +383,6 @@ export async function fetchTheOddsApiData(
         return data;
     } catch (error) {
         console.error("❌ Error obteniendo odds:", error);
-
-        await db.insert(circuitBreakerLogs).values({
-            timestamp: new Date(),
-            json_raw: JSON.stringify({
-                event: "HTTP_FETCH_ERROR",
-                sport,
-                bookmakers,
-                error_message: (error as Error).message
-            })
-        });
-
         return null;
     }
 }

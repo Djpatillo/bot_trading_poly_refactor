@@ -76,24 +76,15 @@ async function main() {
     console.log('\n[4/4] Analizando con Cerebro Quant v2...');
 
     await analyzeAndPersistSignal(
-        matchedMarket.condition_id,
         targetMatch.home_team,
         clobData.midpoint,
         vigFree.homeProb,
         {
             id_evento: targetMatch.id,
             id_modelo: 1,
-            outcome: 'home',
-            bookmaker: bookmaker.title,
-            overround: vigFree.overround,
-            liquidez_usd: 0,
-            spread: clobData.bestAsk - clobData.bestBid,
-            es_ejecutable: false,
-            razon_no_ejecutable: 'test_script',
+            equipo_local: targetMatch.home_team,
+            equipo_visitante: targetMatch.away_team,
             trigger: 'MANUAL',
-            polymarket_bids: clobData.orderbook.bids,
-            polymarket_asks: clobData.orderbook.asks,
-            raw_odds: h2hMarket,
         }
     );
 

@@ -47,7 +47,8 @@ async function runRealTest() {
             TEST_MARKET_ID,
             evPercentage,
             bankroll,
-            "REAL_TEAM",
+            "TEST_LOCAL",
+            "TEST_VISITANTE",
             0.05, // Fake Kelly
             -1,   // signalId placeholder (test script)
             1     // ID_MODELO_ACTIVO
