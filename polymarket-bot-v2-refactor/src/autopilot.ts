@@ -116,7 +116,7 @@ function scheduleWindow(sport: SportConfig, kickoffTime: dayjs.Dayjs) {
         recordCall('scheduled');
 
         try {
-            await runOrchestratorCycle(sport);
+            await runOrchestratorCycle(sport, undefined, `WINDOW_${sport.name}_T${offsetMinutes}`);
         } catch (error) {
             console.error(`❌ [${sport.name}] Error en ventana T-${offsetMinutes}m:`, error);
         }
@@ -240,7 +240,7 @@ async function runSentinel() {
             recordCall('emergency');
 
             try {
-                await runOrchestratorCycle(sport);
+                await runOrchestratorCycle(sport, undefined, `SENTINEL_EMERGENCY_${sport.name}`);
             } catch (error) {
                 console.error(`❌ [SENTINEL] Error en emergencia ${sport.name}:`, error);
             }

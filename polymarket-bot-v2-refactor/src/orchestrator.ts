@@ -43,7 +43,7 @@ let isScanning = false;
 // CICLO PRINCIPAL
 // ============================================
 
-export async function runOrchestratorCycle(targetSport?: SportConfig, targetEventId?: string) {
+export async function runOrchestratorCycle(targetSport?: SportConfig, targetEventId?: string, trigger: string = 'MANUAL') {
     if (isScanning) {
         console.log(`\n⚠️ [MUTEX] Escaneo ya en progreso. Abortando.`);
         return;
@@ -51,7 +51,7 @@ export async function runOrchestratorCycle(targetSport?: SportConfig, targetEven
     isScanning = true;
 
     console.log(`\n${'='.repeat(60)}`);
-    console.log(`[${new Date().toISOString()}] 🔄 ORQUESTADOR v2.0 - ESCANEO`);
+    console.log(`[${new Date().toISOString()}] 🔄 ORQUESTADOR v2.0 - ESCANEO [${trigger}]`);
     console.log(`${'='.repeat(60)}`);
     console.log(`   Oráculo: Pinnacle (sharp)`);
     console.log(`   Filtros: Prob ${QUALITY_FILTERS.minProbability*100}-${QUALITY_FILTERS.maxProbability*100}%, Edge >${QUALITY_FILTERS.minEdge*100}%`);
@@ -404,6 +404,7 @@ export async function runOrchestratorCycle(targetSport?: SportConfig, targetEven
                                     spread,
                                     es_ejecutable: filterResult.passes,
                                     razon_no_ejecutable: filterResult.passes ? null : (filterResult.reason ?? null),
+                                    trigger,
                                     polymarket_bids: ob.orderbook.bids,
                                     polymarket_asks: ob.orderbook.asks,
                                     raw_odds: oddsInfo,
@@ -450,7 +451,7 @@ export async function runOrchestratorCycle(targetSport?: SportConfig, targetEven
                                         clobClient, target.tokenId, Side.BUY, tokenAmount, ob.bestAsk,
                                         polyMarket.condition_id, activeKellyResult.ev_percentage,
                                         MAX_BANKROLL, target.name, activeKellyResult.cappedKelly,
-                                        activeSignalId, ID_MODELO_ACTIVO
+                                        activeSignalId, ID_MODELO_ACTIVO, trigger
                                     );
                                     tradesExecuted++;
                                 } else {
@@ -469,7 +470,7 @@ export async function runOrchestratorCycle(targetSport?: SportConfig, targetEven
                                 await executeMarketOrder(
                                     clobClient, target.tokenId, Side.SELL, activeBalanceTokens, bestBid,
                                     polyMarket.condition_id, ((bestBid - target.prob) / target.prob),
-                                    MAX_BANKROLL, target.name, 0, activeSignalId, ID_MODELO_ACTIVO
+                                    MAX_BANKROLL, target.name, 0, activeSignalId, ID_MODELO_ACTIVO, trigger
                                 );
                                 tradesExecuted++;
                             }

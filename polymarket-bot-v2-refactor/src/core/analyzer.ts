@@ -24,6 +24,8 @@ interface SignalPayload {
     // Decisión del filtro
     es_ejecutable: boolean;
     razon_no_ejecutable: string | null;
+    // Origen del escaneo
+    trigger: string;
     // Data Lake
     polymarket_bids: any[];
     polymarket_asks: any[];
@@ -168,6 +170,7 @@ export async function analyzeAndPersistSignal(
         spread: rawPayload.spread,
         es_ejecutable: rawPayload.es_ejecutable,
         razon_no_ejecutable: rawPayload.razon_no_ejecutable ?? null,
+        trigger: rawPayload.trigger,
         json_raw: JSON.stringify({
             polymarket_bids: rawPayload.polymarket_bids,
             polymarket_asks: rawPayload.polymarket_asks,

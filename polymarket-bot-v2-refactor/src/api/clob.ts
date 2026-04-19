@@ -146,7 +146,8 @@ export async function executeMarketOrder(
     teamName: string,
     kellyFraction: number,
     signalId: number,
-    idModelo: number = 1
+    idModelo: number = 1,
+    trigger: string = 'MANUAL'
 ) {
     // 1. Kill Switch Master Control
     if (!ENABLE_TRADING && !DRY_RUN) {
@@ -220,6 +221,7 @@ export async function executeMarketOrder(
                 cuota_ejecutada: price,
                 estado_posicion: 'open',
                 ejecutado_real: false,
+                trigger,
                 json_raw: JSON.stringify({ note: 'simulated_trade', tokenId, side, requestedTokens: size, executedTokens: finalSize, investmentDollars, price, evPercentage, tokensAcquired })
             }).returning({ id: trades.id });
 
@@ -272,6 +274,7 @@ export async function executeMarketOrder(
                 cuota_ejecutada: price,
                 estado_posicion: 'open',
                 ejecutado_real: true,
+                trigger,
                 json_raw: JSON.stringify({
                     note: 'real_trade_executed',
                     tokenId, side,

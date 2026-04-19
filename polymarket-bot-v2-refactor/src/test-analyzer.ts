@@ -90,6 +90,7 @@ async function main() {
             spread: clobData.bestAsk - clobData.bestBid,
             es_ejecutable: false,
             razon_no_ejecutable: 'test_script',
+            trigger: 'MANUAL',
             polymarket_bids: clobData.orderbook.bids,
             polymarket_asks: clobData.orderbook.asks,
             raw_odds: h2hMarket,

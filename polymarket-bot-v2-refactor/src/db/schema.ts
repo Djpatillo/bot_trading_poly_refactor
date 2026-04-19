@@ -99,6 +99,9 @@ export const signals = sqliteTable('signals', {
     es_ejecutable: integer('es_ejecutable', { mode: 'boolean' }).notNull(),
     razon_no_ejecutable: text('razon_no_ejecutable'), // Si es_ejecutable = false, explica por qué
 
+    // Origen del escaneo: 'WINDOW_NBA_T28', 'SENTINEL_EMERGENCY_EPL', 'MANUAL', etc.
+    trigger: text('trigger'),
+
     // Data Lake: log completo para debugging y backtesting
     json_raw: text('json_raw').notNull(),
 });
@@ -141,6 +144,9 @@ export const trades = sqliteTable('trades', {
     // Resultado (se rellena cuando el mercado se resuelve)
     resultado_final: text('resultado_final'), // 'win', 'loss', NULL si pendiente
     pnl_simulado: real('pnl_simulado'),       // Profit/Loss en USD
+
+    // Origen del escaneo que generó el trade
+    trigger: text('trigger'),
 
     // Volcado del CLOB (solo si ejecutado_real = true)
     json_raw: text('json_raw').notNull(),
