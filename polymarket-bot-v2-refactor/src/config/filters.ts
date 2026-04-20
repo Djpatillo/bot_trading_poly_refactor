@@ -96,9 +96,6 @@ export const QUALITY_FILTERS = {
   /** Liquidez mínima en USD en el best ask */
   minLiquidityUsd: 500,
   
-  /** Spread máximo aceptable (bestAsk - bestBid) */
-  maxSpread: 0.05,
-
   // ============================================
   // FILTROS DE POSICIÓN - CRÍTICO
   // El Average Down causó pérdidas multiplicadas en v1
@@ -174,7 +171,6 @@ export interface ModelConfig {
   minKelly?: number;
   // Filtros de liquidez
   minLiquidityUsd?: number;
-  maxSpread?: number;
   // Filtros de posición
   maxPositionsPerMarket?: number;
   // Parámetros Kelly estándar
@@ -225,7 +221,6 @@ export function passesModelFilters(
   evPercentage: number,
   kelly: number,
   liquidityUsd: number,
-  spread: number,
   currentPositionsInMarket: number,
   config: ModelConfig
 ): { passes: boolean; reason?: string } {
@@ -262,11 +257,6 @@ export function passesModelFilters(
     return { passes: false, reason: `Liquidez insuficiente: $${liquidityUsd.toFixed(0)} < $${minLiq}` };
   }
 
-  const maxSpr = config.maxSpread ?? QUALITY_FILTERS.maxSpread;
-  if (spread > maxSpr) {
-    return { passes: false, reason: `Spread muy alto: ${(spread * 100).toFixed(1)}%` };
-  }
-
   const maxPos = config.maxPositionsPerMarket ?? QUALITY_FILTERS.maxPositionsPerMarket;
   if (currentPositionsInMarket >= maxPos) {
     return { passes: false, reason: `Ya existe posición en este mercado (máx: ${maxPos})` };
@@ -284,7 +274,6 @@ export function passesQualityFilters(
   evPercentage: number,
   kelly: number,
   liquidityUsd: number,
-  spread: number,
   currentPositionsInMarket: number
 ): { passes: boolean; reason?: string } {
   
@@ -332,14 +321,6 @@ export function passesQualityFilters(
     return { 
       passes: false, 
       reason: `Liquidez insuficiente: $${liquidityUsd.toFixed(0)} < $${QUALITY_FILTERS.minLiquidityUsd}` 
-    };
-  }
-  
-  // Filtro de spread
-  if (spread > QUALITY_FILTERS.maxSpread) {
-    return { 
-      passes: false, 
-      reason: `Spread muy alto: ${(spread * 100).toFixed(1)}% > ${QUALITY_FILTERS.maxSpread * 100}%` 
     };
   }
   

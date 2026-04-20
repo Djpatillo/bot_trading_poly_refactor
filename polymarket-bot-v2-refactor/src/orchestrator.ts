@@ -334,7 +334,6 @@ export async function runOrchestratorCycle(targetSport?: SportConfig, targetEven
                         }
 
                         const edge = target.prob - ob.bestAsk;
-                        const spread = ob.bestAsk - ob.bestBid;
                         const askLiquidity = ob.orderbook.asks.reduce((sum: number, a: any) => {
                             return sum + (parseFloat(a.size) * parseFloat(a.price));
                         }, 0);
@@ -361,7 +360,7 @@ export async function runOrchestratorCycle(targetSport?: SportConfig, targetEven
 
                             const filterResult = passesModelFilters(
                                 target.prob, edge, kellyForModel.ev_percentage, kellyForModel.cappedKelly,
-                                askLiquidity, spread, currentPositions, modeloRow.config
+                                askLiquidity, currentPositions, modeloRow.config
                             );
 
                             const { kellyResult, signalId } = await analyzeAndPersistSignal(
@@ -396,7 +395,7 @@ export async function runOrchestratorCycle(targetSport?: SportConfig, targetEven
                                     console.log(`      ✅ FILTROS PASADOS`);
                                     console.log(`         Prob: ${(target.prob * 100).toFixed(1)}% | Edge: ${(edge * 100).toFixed(2)}%`);
                                     console.log(`         EV: ${(kellyResult.ev_percentage * 100).toFixed(2)}% | Kelly: ${(kellyResult.cappedKelly * 100).toFixed(2)}%`);
-                                    console.log(`         Liquidez: $${askLiquidity.toFixed(0)} | Spread: ${(spread * 100).toFixed(1)}%`);
+                                    console.log(`         Liquidez: $${askLiquidity.toFixed(0)}`);
                                 }
 
                                 if (currentPositions === 0) {
@@ -411,7 +410,7 @@ export async function runOrchestratorCycle(targetSport?: SportConfig, targetEven
                                     await executeMarketOrder(
                                         clobClient, target.tokenId, Side.BUY, tokenAmount, ob.bestAsk,
                                         polyMarket.condition_id, kellyResult.ev_percentage,
-                                        MAX_BANKROLL, home, away, kellyResult.cappedKelly,
+                                        MAX_BANKROLL, home, away, askLiquidity, kellyResult.cappedKelly,
                                         signalId, modeloRow.id, trigger
                                     );
                                     await db.update(signals).set({ trade: true }).where(eq(signals.id, signalId));
@@ -431,7 +430,7 @@ export async function runOrchestratorCycle(targetSport?: SportConfig, targetEven
                                     await executeMarketOrder(
                                         clobClient, target.tokenId, Side.SELL, balanceTokens, bestBid,
                                         polyMarket.condition_id, ((bestBid - target.prob) / target.prob),
-                                        MAX_BANKROLL, home, away, 0, signalId, modeloRow.id, trigger
+                                        MAX_BANKROLL, home, away, 0, 0, signalId, modeloRow.id, trigger
                                     );
                                     if (isActiveModel) tradesExecuted++;
                                 }

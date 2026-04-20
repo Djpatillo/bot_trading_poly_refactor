@@ -65,6 +65,7 @@ export const trades = sqliteTable('trades', {
     timestamp: integer('timestamp', { mode: 'timestamp_ms' }).notNull(),
     equipo_local: text('equipo_local').notNull(),
     equipo_visitante: text('equipo_visitante').notNull(),
+    liquidez: real('liquidez').notNull().default(0),
     tokens_adquiridos: real('tokens_adquiridos').notNull(),
     cantidad_simulada: real('cantidad_simulada').notNull(),
     cuota_ejecutada: real('cuota_ejecutada').notNull(),
