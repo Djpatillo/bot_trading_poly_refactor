@@ -333,7 +333,7 @@ export async function runOrchestratorCycle(targetSport?: SportConfig, targetEven
                             continue;
                         }
 
-                        const edge = target.prob - ob.midpoint;
+                        const edge = target.prob - ob.bestAsk;
                         const spread = ob.bestAsk - ob.bestBid;
                         const askLiquidity = ob.orderbook.asks.reduce((sum: number, a: any) => {
                             return sum + (parseFloat(a.size) * parseFloat(a.price));
@@ -366,7 +366,7 @@ export async function runOrchestratorCycle(targetSport?: SportConfig, targetEven
 
                             const { kellyResult, signalId } = await analyzeAndPersistSignal(
                                 target.name,
-                                ob.midpoint,
+                                ob.bestAsk,
                                 target.prob,
                                 {
                                     id_evento: event.id,
