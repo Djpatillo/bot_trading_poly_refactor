@@ -76,8 +76,7 @@ export async function runOrchestratorCycle(targetSport?: SportConfig, targetEven
                 estado: m.estado,
                 config: { id: m.id, nombre_estrategia: m.nombre_estrategia, estado: m.estado, ...JSON.parse(m.config_json || '{}') }
             }));
-        const modeloActivo = todosLosModelos.find(m => m.estado === 'activo');
-        const ID_MODELO_ACTIVO = modeloActivo?.id ?? 1;
+        const isDryRun = process.env.DRY_RUN !== 'false';
         console.log(`   🤖 Modelos: ${todosLosModelos.map(m => `${m.nombre}(${m.estado})`).join(', ')}\n`);
 
         let matchesFound = 0;
@@ -340,34 +339,25 @@ export async function runOrchestratorCycle(targetSport?: SportConfig, targetEven
                             return sum + (parseFloat(a.size) * parseFloat(a.price));
                         }, 0);
 
-                        // Variables para el modelo activo (solo él ejecuta trades)
-                        let activeSignalId: number | null = null;
-                        let activeKellyResult: any = null;
-                        let activeFilterPasses = false;
-                        let activeCurrentPositions = 0;
-                        let activeBalanceTokens = 0;
-
-                        // Generar señal para cada modelo
+                        // Generar señal y ejecutar trade para cada modelo
                         for (const modeloRow of todosLosModelos) {
                             const isActiveModel = modeloRow.estado === 'activo';
+                            const canExecuteTrade = isDryRun || isActiveModel;
                             const kellyParams = getKellyParamsForModel(modeloRow.config, target.prob);
                             const kellyForModel = calculateKelly(target.prob, ob.midpoint, kellyParams.fraction, kellyParams.maxPositionPercent);
 
-                            // Contar posiciones solo para el modelo activo (los pausados no tienen trades)
-                            let currentPositions = 0;
-                            let balanceTokens = 0;
-                            if (isActiveModel) {
-                                const existingTrades = await db
-                                    .select({ tokens_adquiridos: trades.tokens_adquiridos })
-                                    .from(trades)
-                                    .innerJoin(signals, eq(trades.id_signal, signals.id))
-                                    .where(and(
-                                        eq(signals.id_evento, event.id),
-                                        eq(signals.equipo_evaluado, target.name)
-                                    ));
-                                currentPositions = existingTrades.filter(t => t.tokens_adquiridos > 0).length;
-                                balanceTokens = existingTrades.reduce((sum, t) => sum + t.tokens_adquiridos, 0);
-                            }
+                            // Contar posiciones de este modelo (cada uno tiene su propio historial)
+                            const existingTrades = await db
+                                .select({ tokens_adquiridos: trades.tokens_adquiridos })
+                                .from(trades)
+                                .innerJoin(signals, eq(trades.id_signal, signals.id))
+                                .where(and(
+                                    eq(signals.id_evento, event.id),
+                                    eq(signals.equipo_evaluado, target.name),
+                                    eq(signals.id_modelo, modeloRow.id)
+                                ));
+                            const currentPositions = existingTrades.filter(t => t.tokens_adquiridos > 0).length;
+                            const balanceTokens = existingTrades.reduce((sum, t) => sum + t.tokens_adquiridos, 0);
 
                             const filterResult = passesModelFilters(
                                 target.prob, edge, kellyForModel.ev_percentage, kellyForModel.cappedKelly,
@@ -392,64 +382,59 @@ export async function runOrchestratorCycle(targetSport?: SportConfig, targetEven
                             signalsGenerated++;
 
                             if (!isActiveModel) {
-                                // Log compacto para modelos pausados
                                 const status = filterResult.passes
                                     ? `✅ Ejecutaría (Kelly ${(kellyResult.cappedKelly * 100).toFixed(2)}%)`
                                     : `⏭️ ${filterResult.reason}`;
                                 console.log(`      [${modeloRow.nombre}] ${status} — Señal #${signalId}`);
-                            } else {
-                                // Capturar estado del modelo activo para ejecución posterior
-                                activeSignalId = signalId;
-                                activeKellyResult = kellyResult;
-                                activeFilterPasses = filterResult.passes;
-                                activeCurrentPositions = currentPositions;
-                                activeBalanceTokens = balanceTokens;
-                                if (!filterResult.passes) {
-                                    console.log(`      ⏭️ Filtro: ${filterResult.reason}`);
-                                }
+                            } else if (!filterResult.passes) {
+                                console.log(`      ⏭️ Filtro: ${filterResult.reason}`);
                             }
-                        }
 
-                        // Ejecución de trades (solo modelo activo)
-                        if (activeFilterPasses && activeKellyResult && activeSignalId !== null) {
-                            if (activeKellyResult.ev_positive && activeKellyResult.cappedKelly > QUALITY_FILTERS.minKelly) {
-                                console.log(`      ✅ FILTROS PASADOS`);
-                                console.log(`         Prob: ${(target.prob * 100).toFixed(1)}% | Edge: ${(edge * 100).toFixed(2)}%`);
-                                console.log(`         EV: ${(activeKellyResult.ev_percentage * 100).toFixed(2)}% | Kelly: ${(activeKellyResult.cappedKelly * 100).toFixed(2)}%`);
-                                console.log(`         Liquidez: $${askLiquidity.toFixed(0)} | Spread: ${(spread * 100).toFixed(1)}%`);
+                            // Ejecución de trade para este modelo
+                            if (canExecuteTrade && filterResult.passes && kellyResult.ev_positive && kellyResult.cappedKelly > QUALITY_FILTERS.minKelly) {
+                                if (isActiveModel) {
+                                    console.log(`      ✅ FILTROS PASADOS`);
+                                    console.log(`         Prob: ${(target.prob * 100).toFixed(1)}% | Edge: ${(edge * 100).toFixed(2)}%`);
+                                    console.log(`         EV: ${(kellyResult.ev_percentage * 100).toFixed(2)}% | Kelly: ${(kellyResult.cappedKelly * 100).toFixed(2)}%`);
+                                    console.log(`         Liquidez: $${askLiquidity.toFixed(0)} | Spread: ${(spread * 100).toFixed(1)}%`);
+                                }
 
-                                if (activeCurrentPositions === 0) {
-                                    console.log(`      🚨 [BUY] Primera entrada autorizada`);
-                                    const positionSize = MAX_BANKROLL * activeKellyResult.cappedKelly;
+                                if (currentPositions === 0) {
+                                    const positionSize = MAX_BANKROLL * kellyResult.cappedKelly;
                                     const tokenAmount = Math.floor((positionSize / ob.bestAsk) * 100) / 100;
-                                    console.log(`      📊 Posición: $${positionSize.toFixed(2)} = ${tokenAmount} tokens @ $${ob.bestAsk.toFixed(3)}`);
+                                    if (isActiveModel) {
+                                        console.log(`      🚨 [BUY] Primera entrada autorizada`);
+                                        console.log(`      📊 Posición: $${positionSize.toFixed(2)} = ${tokenAmount} tokens @ $${ob.bestAsk.toFixed(3)}`);
+                                    } else {
+                                        console.log(`      [${modeloRow.nombre}] 🟡 [SHADOW BUY] $${positionSize.toFixed(2)} = ${tokenAmount} tokens @ $${ob.bestAsk.toFixed(3)}`);
+                                    }
                                     await executeMarketOrder(
                                         clobClient, target.tokenId, Side.BUY, tokenAmount, ob.bestAsk,
-                                        polyMarket.condition_id, activeKellyResult.ev_percentage,
-                                        MAX_BANKROLL, home, away, activeKellyResult.cappedKelly,
-                                        activeSignalId, ID_MODELO_ACTIVO, trigger
+                                        polyMarket.condition_id, kellyResult.ev_percentage,
+                                        MAX_BANKROLL, home, away, kellyResult.cappedKelly,
+                                        signalId, modeloRow.id, trigger
                                     );
-                                    await db.update(signals).set({ trade: true }).where(eq(signals.id, activeSignalId));
-                                    tradesExecuted++;
+                                    await db.update(signals).set({ trade: true }).where(eq(signals.id, signalId));
+                                    if (isActiveModel) tradesExecuted++;
                                 } else {
-                                    console.log(`      ⏭️ [HOLD] Ya existe posición (${activeCurrentPositions}). Sin Average Down.`);
+                                    if (isActiveModel) console.log(`      ⏭️ [HOLD] Ya existe posición (${currentPositions}). Sin Average Down.`);
                                 }
                             }
-                        }
 
-                        // Take Profit (modelo activo)
-                        if (activeBalanceTokens > 0 && activeSignalId !== null) {
-                            const bestBid = ob.orderbook.bids.length > 0
-                                ? Math.max(...ob.orderbook.bids.map((b: any) => parseFloat(b.price)))
-                                : 0;
-                            if (bestBid > target.prob) {
-                                console.log(`      💸 [TAKE PROFIT] Mercado compra a ${(bestBid * 100).toFixed(1)}% > ${(target.prob * 100).toFixed(1)}% real`);
-                                await executeMarketOrder(
-                                    clobClient, target.tokenId, Side.SELL, activeBalanceTokens, bestBid,
-                                    polyMarket.condition_id, ((bestBid - target.prob) / target.prob),
-                                    MAX_BANKROLL, home, away, 0, activeSignalId, ID_MODELO_ACTIVO, trigger
-                                );
-                                tradesExecuted++;
+                            // Take Profit para este modelo
+                            if (canExecuteTrade && balanceTokens > 0) {
+                                const bestBid = ob.orderbook.bids.length > 0
+                                    ? Math.max(...ob.orderbook.bids.map((b: any) => parseFloat(b.price)))
+                                    : 0;
+                                if (bestBid > target.prob) {
+                                    if (isActiveModel) console.log(`      💸 [TAKE PROFIT] Mercado compra a ${(bestBid * 100).toFixed(1)}% > ${(target.prob * 100).toFixed(1)}% real`);
+                                    await executeMarketOrder(
+                                        clobClient, target.tokenId, Side.SELL, balanceTokens, bestBid,
+                                        polyMarket.condition_id, ((bestBid - target.prob) / target.prob),
+                                        MAX_BANKROLL, home, away, 0, signalId, modeloRow.id, trigger
+                                    );
+                                    if (isActiveModel) tradesExecuted++;
+                                }
                             }
                         }
 
