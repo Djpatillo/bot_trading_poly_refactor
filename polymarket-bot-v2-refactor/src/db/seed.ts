@@ -30,7 +30,7 @@ const modelos = [
         descripcion_logica: 'Baseline sin filtros de probabilidad. Cualquier señal con EV > 0. Propósito: comparación de rendimiento contra el modelo conservador.',
         estado: 'pausado',
         config_json: JSON.stringify({
-            minEdge: 0.005,
+            minEdge: 0,
             kellyFraction: 0.50,
             maxPositionPercent: 1.0,
             oracle: 'pinnacle',
@@ -45,7 +45,7 @@ const modelos = [
         config_json: JSON.stringify({
             minEdge: 0.05,
             kellyFraction: 0.50,
-            maxPositionPercent: KELLY_CONFIG.maxPositionPercent,
+            maxPositionPercent: 0.10,
             oracle: 'pinnacle',
         }),
         created_at: new Date(),
