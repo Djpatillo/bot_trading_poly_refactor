@@ -3,7 +3,7 @@
  * Actualizado para usar TheOddsAPI con Pinnacle
  */
 
-import { fetchOddsWithFallback, calculateVigFreeProbabilities, normalizeTeamName } from './api/theoddsapi';
+import { fetchOddsWithFallback, calculateVigFreeProbabilities } from './api/theoddsapi';
 import { fetchActiveSportsMarkets } from './api/gamma';
 import { initClobClient, getAndLogOrderbook } from './api/clob';
 import { analyzeAndPersistSignal } from './core/analyzer';
