@@ -30,7 +30,7 @@ import { trades, signals, evento, modelo as modeloTable } from './db/schema';
 
 dotenv.config();
 
-const MAX_BANKROLL = parseFloat(process.env.MAX_BANKROLL || '100');
+const MAX_BANKROLL = parseFloat(process.env.MAX_BANKROLL || '1000');
 
 
 // ============================================
