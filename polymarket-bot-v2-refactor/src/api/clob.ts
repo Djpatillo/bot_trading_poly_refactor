@@ -123,8 +123,8 @@ export async function executeMarketOrder(
     marketId: string,
     evPercentage: number,
     maxBankroll: number,
-    equipo_local: string,
-    equipo_visitante: string,
+    equipo_evaluado: string,
+    id_evento: string,
     liquidez: number,
     kellyFraction: number,
     signalId: number,
@@ -186,6 +186,8 @@ export async function executeMarketOrder(
         }
     }
 
+    const tipo_operacion = side === Side.BUY ? 'BUY' : 'SELL';
+
     // 5. Ejecución Bifurcada (Simulación vs Real)
     try {
         if (DRY_RUN) {
@@ -194,14 +196,15 @@ export async function executeMarketOrder(
                 id_signal: signalId,
                 id_modelo: idModelo,
                 timestamp: new Date(),
-                equipo_local,
-                equipo_visitante,
+                equipo_evaluado,
+                tipo_operacion,
                 liquidez,
                 tokens_adquiridos: tokensAcquired,
                 kelly_aplicado: kellyFraction,
                 cantidad_simulada: investmentDollars,
                 cuota_ejecutada: price,
                 trigger,
+                id_evento,
             }).returning({ id: trades.id });
 
             console.log(`[OK] Orden simulada #${trade.id} registrada en trades`);
@@ -232,14 +235,15 @@ export async function executeMarketOrder(
                 id_signal: signalId,
                 id_modelo: idModelo,
                 timestamp: new Date(),
-                equipo_local,
-                equipo_visitante,
+                equipo_evaluado,
+                tipo_operacion,
                 liquidez,
                 tokens_adquiridos: tokensAcquired,
                 kelly_aplicado: kellyFraction,
                 cantidad_simulada: investmentDollars,
                 cuota_ejecutada: price,
                 trigger,
+                id_evento,
             }).returning({ id: trades.id });
 
             console.log(`[ÉXITO] Trade real #${trade.id} guardado en DB.`);

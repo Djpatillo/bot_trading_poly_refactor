@@ -416,7 +416,7 @@ export async function runOrchestratorCycle(targetSport?: SportConfig, targetEven
                                     await executeMarketOrder(
                                         clobClient, target.tokenId, Side.BUY, tokenAmount, ob.bestAsk,
                                         polyMarket.condition_id, kellyResult.ev_percentage,
-                                        MAX_BANKROLL, home, away, askLiquidity, kellyResult.cappedKelly,
+                                        MAX_BANKROLL, target.name, event.id, askLiquidity, kellyResult.cappedKelly,
                                         signalId, modeloRow.id, trigger
                                     );
                                     await db.update(signals).set({ trade: true }).where(eq(signals.id, signalId));
@@ -457,7 +457,7 @@ export async function runOrchestratorCycle(targetSport?: SportConfig, targetEven
                                         await executeMarketOrder(
                                             clobClient, target.tokenId, Side.SELL, balanceTokens, bestBid,
                                             polyMarket.condition_id, sellEdge,
-                                            MAX_BANKROLL, home, away, bidLiquidity, 0, signalId, modeloRow.id, trigger
+                                            MAX_BANKROLL, target.name, event.id, bidLiquidity, 0, signalId, modeloRow.id, trigger
                                         );
                                         if (isActiveModel) tradesExecuted++;
                                     } else {
