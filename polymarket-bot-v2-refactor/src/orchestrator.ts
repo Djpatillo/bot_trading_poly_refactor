@@ -39,6 +39,10 @@ const MAX_BANKROLL = parseFloat(process.env.MAX_BANKROLL || '1000');
 
 let isScanning = false;
 
+export function isScanInProgress(): boolean {
+    return isScanning;
+}
+
 // ============================================
 // CICLO PRINCIPAL
 // ============================================
@@ -337,6 +341,9 @@ export async function runOrchestratorCycle(targetSport?: SportConfig, targetEven
                         const askLiquidity = ob.orderbook.asks.reduce((sum: number, a: any) => {
                             return sum + (parseFloat(a.size) * parseFloat(a.price));
                         }, 0);
+                        const bidLiquidity = ob.orderbook.bids.reduce((sum: number, b: any) => {
+                            return sum + (parseFloat(b.size) * parseFloat(b.price));
+                        }, 0);
 
                         // Generar señal y ejecutar trade para cada modelo
                         for (const modeloRow of todosLosModelos) {
@@ -380,13 +387,12 @@ export async function runOrchestratorCycle(targetSport?: SportConfig, targetEven
 
                             signalsGenerated++;
 
-                            if (!isActiveModel) {
+                            {
                                 const status = filterResult.passes
-                                    ? `✅ Ejecutaría (Kelly ${(kellyResult.cappedKelly * 100).toFixed(2)}%)`
+                                    ? `✅ Pasaría (Kelly ${(kellyResult.cappedKelly * 100).toFixed(2)}%)`
                                     : `⏭️ ${filterResult.reason}`;
-                                console.log(`      [${modeloRow.nombre}] ${status} — Señal #${signalId}`);
-                            } else if (!filterResult.passes) {
-                                console.log(`      ⏭️ Filtro: ${filterResult.reason}`);
+                                const tag = isActiveModel ? `[${modeloRow.nombre} ★]` : `[${modeloRow.nombre}]`;
+                                console.log(`      ${tag} ${status} — Señal #${signalId}`);
                             }
 
                             // Ejecución de trade para este modelo
@@ -420,19 +426,46 @@ export async function runOrchestratorCycle(targetSport?: SportConfig, targetEven
                                 }
                             }
 
-                            // Take Profit para este modelo
+                            // Lógica de venta para este modelo (filtros invertidos de compra)
                             if (canExecuteTrade && balanceTokens > 0) {
                                 const bestBid = ob.orderbook.bids.length > 0
                                     ? Math.max(...ob.orderbook.bids.map((b: any) => parseFloat(b.price)))
                                     : 0;
+
+                                // Solo evaluar salida si el mercado sobrevalora respecto a Pinnacle
                                 if (bestBid > target.prob) {
-                                    if (isActiveModel) console.log(`      💸 [TAKE PROFIT] Mercado compra a ${(bestBid * 100).toFixed(1)}% > ${(target.prob * 100).toFixed(1)}% real`);
-                                    await executeMarketOrder(
-                                        clobClient, target.tokenId, Side.SELL, balanceTokens, bestBid,
-                                        polyMarket.condition_id, ((bestBid - target.prob) / target.prob),
-                                        MAX_BANKROLL, home, away, 0, 0, signalId, modeloRow.id, trigger
-                                    );
-                                    if (isActiveModel) tradesExecuted++;
+                                    const sellEdge = bestBid - target.prob;
+
+                                    // minEdge de venta = mismo umbral que compra para este modelo
+                                    // (modelo 4 usa minEdge variable según si la prob es extrema o central)
+                                    let effectiveMinSellEdge = modeloRow.config.minEdge ?? 0;
+                                    if (modeloRow.config.minEdgeNormal !== undefined) {
+                                        const isExtreme =
+                                            target.prob < (modeloRow.config.extremeThresholdLow ?? 0.20) ||
+                                            target.prob > (modeloRow.config.extremeThresholdHigh ?? 0.80);
+                                        effectiveMinSellEdge = isExtreme
+                                            ? (modeloRow.config.minEdgeExtreme ?? 0.05)
+                                            : (modeloRow.config.minEdgeNormal ?? 0.03);
+                                    }
+
+                                    const minLiqSell = modeloRow.config.minLiquidityUsd ?? QUALITY_FILTERS.minLiquidityUsd;
+                                    const sellPasses = sellEdge >= effectiveMinSellEdge && bidLiquidity >= minLiqSell;
+                                    const sellTag = isActiveModel ? `[${modeloRow.nombre} ★]` : `[${modeloRow.nombre}]`;
+
+                                    if (sellPasses) {
+                                        console.log(`      ${sellTag} 💸 [SELL] bestBid ${(bestBid * 100).toFixed(1)}% | sellEdge +${(sellEdge * 100).toFixed(2)}% | liq bid $${bidLiquidity.toFixed(0)}`);
+                                        await executeMarketOrder(
+                                            clobClient, target.tokenId, Side.SELL, balanceTokens, bestBid,
+                                            polyMarket.condition_id, sellEdge,
+                                            MAX_BANKROLL, home, away, bidLiquidity, 0, signalId, modeloRow.id, trigger
+                                        );
+                                        if (isActiveModel) tradesExecuted++;
+                                    } else {
+                                        const reason = sellEdge < effectiveMinSellEdge
+                                            ? `sellEdge ${(sellEdge * 100).toFixed(2)}% < mín ${(effectiveMinSellEdge * 100).toFixed(0)}%`
+                                            : `liquidez bid insuficiente $${bidLiquidity.toFixed(0)} < $${minLiqSell}`;
+                                        console.log(`      ${sellTag} ⏸️ [HOLD] mercado sobrevalora pero ${reason}`);
+                                    }
                                 }
                             }
                         }

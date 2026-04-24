@@ -1,6 +1,9 @@
-# Limpieza de código — 23 de abril de 2026
+# Sesión de desarrollo — 23 de abril de 2026
 
-**Objetivo:** eliminar código muerto, archivos obsoletos y dependencias redundantes sin alterar ninguna funcionalidad de producción.
+**Proyecto:** TFG — Bot de trading cuantitativo para Polymarket  
+**Autor:** Daniel Rey Rostro  
+**Fecha:** 23 de abril de 2026  
+**Objetivo:** Limpieza de código — eliminar código muerto, archivos obsoletos y dependencias redundantes sin alterar ninguna funcionalidad de producción.
 
 **Resultado:** de 20 ficheros `.ts` a 13, eliminadas ~400 líneas de código muerto, reducida 1 dependencia npm.
 

@@ -5,7 +5,7 @@
 Este es un **bot de trading cuantitativo** para mercados de predicción en Polymarket.
 Es un proyecto académico (TFG - Trabajo de Fin de Grado) de Daniel Rey Rostro.
 
-**Estado actual:** v2.2 - Multi-modelo completo + correcciones de cálculo de edge.
+**Estado actual:** v2.3 - Lógica de venta por modelo con filtros invertidos de compra.
 
 ## Objetivo del Sistema
 
@@ -13,7 +13,11 @@ Identificar ineficiencias matemáticas entre:
 - **Oráculo sharp:** Pinnacle (via The Odds API) - Fuente de probabilidades "reales"
 - **Mercado target:** Polymarket - Donde ejecutamos trades
 
-**Fórmula core:** Si `prob_pinnacle > bestAsk_polymarket`, hay edge explotable.
+**Fórmula de compra:** `edge_compra = prob_pinnacle − bestAsk_polymarket ≥ minEdge_modelo`
+
+**Fórmula de venta:** `edge_venta = bestBid_polymarket − prob_pinnacle ≥ minEdge_modelo`
+
+Ambas fórmulas usan el mismo umbral de edge por modelo. La venta es la imagen simétrica de la compra.
 
 ## Stack Tecnológico
 
@@ -60,6 +64,8 @@ src/
 
 8. **Sin Average Down:** Máximo 1 posición por mercado **por modelo**. La comprobación filtra por `id_modelo` + `id_evento` + `equipo_evaluado`.
 
+9. **Lógica de venta simétrica a la compra:** La salida solo se ejecuta cuando `bestBid − prob_pinnacle ≥ minEdge_modelo` (mismo umbral que la entrada, lado invertido). Aplica también el check de liquidez mínima en el lado bid. Sin stop-loss: solo se sale si el mercado sobrevalora suficientemente. No aplica el filtro de rango de probabilidad (es un filtro de entrada, no de salida).
+
 ## Historia del Proyecto
 
 ### v1.0 (Fallido - Febrero/Marzo 2026)
@@ -80,12 +86,20 @@ src/
 - Polymarket Sentinel: polling gratuito cada 5 min, detecta movimientos >4%
 - Ventanas óptimas: T-58min fútbol, T-28min NBA
 
-### v2.2 (20 abril 2026) — Estado actual
+### v2.2 (20 abril 2026)
 - **Multi-modelo completo:** los 4 modelos generan trades simulados en DRY_RUN; solo el activo ejecuta en real
 - **Edge vs bestAsk:** corregido el cálculo de edge para usar el precio real de entrada
 - **Eliminado maxSpread:** redundante tras la corrección del edge
 - **Columna `liquidez` en trades:** registra la liquidez disponible en el momento de cada trade
 - **Parámetros de modelos actualizados:** Kelly 50% para todos; modelo 2 sin cap de bankroll
+
+### v2.3 (24 abril 2026) — Estado actual
+- **Lógica de venta por modelo:** cada modelo aplica su propio `minEdge` como umbral de salida (`bestBid − prob ≥ minEdge_modelo`), simétrico a la compra
+- **Liquidez bid en ventas:** el check de liquidez mínima se aplica al lado bid del orderbook
+- **Logging de venta para todos los modelos:** antes solo el activo logueaba ventas; ahora los 4 modelos muestran su estado (`[SELL]` / `[HOLD]`)
+- **Fix autopilot — budget vs mutex:** `recordCall()` se verifica después del check de mutex (evita consumir presupuesto en scans bloqueados)
+- **Fix autopilot — jobs duplicados:** los jobs de ventana se cancelan en el reset de medianoche para evitar duplicados tras el job maestro de las 08:30
+- **Logging modelo activo:** el modelo `conservador_filtrado` ahora aparece en consola con el tag `[conservador_filtrado ★]`
 
 ## Fase Actual del Desarrollo
 
@@ -184,10 +198,23 @@ KELLY_CONFIG = {
 | 4 | `kelly_variable` (central) | pausado | 50% | 3% | 3% | 20–80% |
 | 4 | `kelly_variable` (extrema) | pausado | 25% | 3% | 5% | <20% o >80% |
 
-**Lógica de ejecución multi-modelo:**
-- `DRY_RUN=true`: los 4 modelos generan trades simulados en BD (`shadow trades`)
-- `DRY_RUN=false`: solo el modelo con `estado='activo'` envía órdenes reales
-- Cada modelo comprueba sus propias posiciones abiertas (filtro por `id_modelo`)
+**Lógica de ejecución multi-modelo (compra):**
+1. Por cada partido matcheado y equipo evaluado, se itera sobre los 4 modelos
+2. Cada modelo comprueba sus propias posiciones: `id_modelo + id_evento + equipo_evaluado`
+3. `edge_compra = prob_pinnacle − bestAsk` (precio real de entrada)
+4. `passesModelFilters` evalúa: rango de probabilidad, edge, EV, Kelly, liquidez, anti-average-down
+5. `DRY_RUN=true`: todos los modelos que pasan filtros ejecutan shadow trade en BD
+6. `DRY_RUN=false`: solo el modelo `estado='activo'` envía órdenes reales
+7. En consola: modelo activo con tag `★`, modelos pausados con `🟡 [SHADOW BUY]`
+
+**Lógica de ejecución multi-modelo (venta):**
+1. Evaluada para cada modelo inmediatamente después de la compra, en el mismo ciclo
+2. Solo actúa si el modelo tiene `balanceTokens > 0` (posición abierta)
+3. Solo evalúa salida si `bestBid > prob_pinnacle` (mercado sobrevalora)
+4. `edge_venta = bestBid − prob_pinnacle ≥ minEdge_modelo` (mismo umbral que compra)
+5. Comprueba liquidez mínima en el lado bid del orderbook
+6. No aplica filtro de rango de probabilidad (es filtro de entrada, no de salida)
+7. Todos los modelos loguean su decisión de venta (`[SELL]` o `[HOLD]`)
 
 ### Schema de trades (columnas en orden)
 ```
@@ -230,7 +257,9 @@ Si necesitas contexto profundo, lee en este orden:
 ## Documentos de Sesión
 
 Resúmenes técnicos con motivación de cada cambio (útiles para TFG):
+- `docs/sesion-19-abril-2026.md` - Deduplicación playoffs, mercado de empate, columna trigger, ventanas T-28/T-58
 - `docs/sesion-20-abril-2026.md` - Multi-modelo, edge vs bestAsk, liquidez, parámetros Kelly
+- `docs/sesion-23-abril-2026.md` - Limpieza de código muerto, archivos obsoletos y dependencias
 
 ## Contacto
 

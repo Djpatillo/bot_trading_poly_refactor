@@ -1,4 +1,4 @@
-# Contribuciones del Agente IA — Polymarket Trading Bot v2.1 → v2.2
+# Sesión de desarrollo — 19 de abril de 2026
 
 **Proyecto:** TFG — Bot de trading cuantitativo para Polymarket  
 **Autor:** Daniel Rey Rostro  

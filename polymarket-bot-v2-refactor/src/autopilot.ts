@@ -21,7 +21,7 @@ import utc from 'dayjs/plugin/utc';
 import timezone from 'dayjs/plugin/timezone';
 import { fetchOddsWithFallback } from './api/theoddsapi';
 import { fetchActiveSportsMarkets } from './api/gamma';
-import { runOrchestratorCycle, marketPriceCache } from './orchestrator';
+import { runOrchestratorCycle, marketPriceCache, isScanInProgress } from './orchestrator';
 import { SPORTS_CONFIG, SportConfig } from './config/filters';
 
 dayjs.extend(utc);
@@ -78,8 +78,14 @@ function recordCall(type: 'scheduled' | 'emergency' = 'scheduled') {
 schedule.scheduleJob('0 0 * * *', () => {
     dailyCallsUsed = 0;
     emergencyCallsUsed = 0;
+    // Fix B: cancelar jobs de ventana antes de limpiar el Set
+    // scheduledWindows.clear() solo borraba el dedup Set pero dejaba los node-schedule
+    // jobs vivos, causando que el master job de las 08:30 registrase duplicados
+    const cancelledCount = windowJobs.size;
+    for (const job of windowJobs.values()) job.cancel();
+    windowJobs.clear();
     scheduledWindows.clear();
-    console.log(`🔄 [BUDGET] Presupuesto diario reiniciado`);
+    console.log(`🔄 [BUDGET] Presupuesto diario reiniciado (${cancelledCount} ventanas canceladas)`);
 });
 
 // ============================================
@@ -87,6 +93,8 @@ schedule.scheduleJob('0 0 * * *', () => {
 // ============================================
 
 const scheduledWindows = new Set<string>();
+// Fix B: mapa de jobs activos para poder cancelarlos en el reset de medianoche
+const windowJobs = new Map<string, schedule.Job>();
 
 function getWindowOffset(sport: SportConfig): number {
     return sport.marketType === '1x2' ? SOCCER_OFFSET_MIN : NBA_OFFSET_MIN;
@@ -107,8 +115,17 @@ function scheduleWindow(sport: SportConfig, kickoffTime: dayjs.Dayjs) {
 
     scheduledWindows.add(windowKey);
 
-    schedule.scheduleJob(triggerTime.toDate(), async () => {
+    // Fix A: guardamos el job para poder cancelarlo en el reset de medianoche (Fix B)
+    const job = schedule.scheduleJob(triggerTime.toDate(), async () => {
         if (!canMakeCall()) return;
+
+        // Fix A: verificar el mutex ANTES de consumir presupuesto.
+        // Si hay un escaneo en curso (ej. EPL y LA_LIGA tienen ventana al mismo minuto),
+        // salimos sin gastar crédito — el scan activo ya cubre el ciclo.
+        if (isScanInProgress()) {
+            console.log(`⚠️ [WINDOW] ${sport.name} T-${offsetMinutes}m: escaneo en curso, ventana omitida (presupuesto preservado)`);
+            return;
+        }
 
         console.log(`\n${'─'.repeat(50)}`);
         console.log(`⏳ [AUTOPILOT] Ventana ${sport.name} T-${offsetMinutes}min`);
@@ -121,6 +138,8 @@ function scheduleWindow(sport: SportConfig, kickoffTime: dayjs.Dayjs) {
             console.error(`❌ [${sport.name}] Error en ventana T-${offsetMinutes}m:`, error);
         }
     });
+    // Fix B: registrar el job para cancelación en medianoche
+    if (job) windowJobs.set(windowKey, job);
 
     console.log(`   🗓️  [${sport.name}] T-${offsetMinutes}m → ${triggerTime.tz(ET_TIMEZONE).format('HH:mm')} ET (kick-off ${kickoffTime.tz(ET_TIMEZONE).format('HH:mm')} ET)`);
 }
