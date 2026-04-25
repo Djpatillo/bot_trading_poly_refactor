@@ -13,9 +13,9 @@ const modelos = [
         descripcion_logica: 'Modelo activo principal. EV+ con filtros de calidad: probabilidad 30-70%, edge >3%, liquidez >$500. Kelly 25% fraccional, cap 3%.',
         estado: 'activo',
         config_json: JSON.stringify({
-            minProbability: QUALITY_FILTERS.minProbability,
-            maxProbability: QUALITY_FILTERS.maxProbability,
-            minEdge: QUALITY_FILTERS.minEdge,
+            minProbability: 0.19,
+            maxProbability: 0.81,
+            minEdge: 0.02,
             minLiquidityUsd: QUALITY_FILTERS.minLiquidityUsd,
             maxPositionsPerMarket: QUALITY_FILTERS.maxPositionsPerMarket,
             kellyFraction: 0.50,

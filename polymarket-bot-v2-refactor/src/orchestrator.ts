@@ -396,7 +396,7 @@ export async function runOrchestratorCycle(targetSport?: SportConfig, targetEven
                             }
 
                             // Ejecución de trade para este modelo
-                            if (canExecuteTrade && filterResult.passes && kellyResult.ev_positive && kellyResult.cappedKelly > QUALITY_FILTERS.minKelly) {
+                            if (canExecuteTrade && filterResult.passes) {
                                 if (isActiveModel) {
                                     console.log(`      ✅ FILTROS PASADOS`);
                                     console.log(`         Prob: ${(target.prob * 100).toFixed(1)}% | Edge: ${(edge * 100).toFixed(2)}%`);
