@@ -21,9 +21,8 @@ export const evento = sqliteTable('evento', {
     liga: text('liga').notNull(),
     equipo_local: text('equipo_local').notNull(),
     equipo_visitante: text('equipo_visitante').notNull(),
-    fecha_tipoff: integer('fecha_tipoff', { mode: 'timestamp_ms' }).notNull(),
-    resultado_local: integer('resultado_local'),
-    resultado_visitante: integer('resultado_visitante'),
+    fecha_tipoff: text('fecha_tipoff').notNull(), // 'DD/MM/YYYY HH:mm:ss' UTC
+    resultado_final: text('resultado_final'), // 'local' | 'visitante' | 'empate' | NULL si pendiente
 });
 
 // ============================================================

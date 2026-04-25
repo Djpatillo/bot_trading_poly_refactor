@@ -313,12 +313,16 @@ export async function runOrchestratorCycle(targetSport?: SportConfig, targetEven
                     }
 
                     // Persistir evento en DB
+                    const dt = new Date(event.commence_time);
+                    const pad = (n: number) => n.toString().padStart(2, '0');
+                    const fechaTipoff = `${pad(dt.getUTCDate())}/${pad(dt.getUTCMonth()+1)}/${dt.getUTCFullYear()} ${pad(dt.getUTCHours())}:${pad(dt.getUTCMinutes())}:${pad(dt.getUTCSeconds())}`;
+
                     await db.insert(evento).values({
                         id: event.id,
                         liga: sport.name,
                         equipo_local: home,
                         equipo_visitante: away,
-                        fecha_tipoff: new Date(event.commence_time),
+                        fecha_tipoff: fechaTipoff,
                     }).onConflictDoNothing();
 
                     // Evaluar cada lado del mercado contra todos los modelos
