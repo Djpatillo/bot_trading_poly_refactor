@@ -2,6 +2,8 @@ import { db } from '../db';
 import { signals } from '../db/schema';
 import { KELLY_CONFIG } from '../config/filters';
 
+const fmtTs = (d = new Date()) => { const p = (n: number) => n.toString().padStart(2,'0'); return `${p(d.getUTCDate())}/${p(d.getUTCMonth()+1)}/${d.getUTCFullYear()} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}:${p(d.getUTCSeconds())}`; };
+
 interface SignalPayload {
     id_evento: string;
     id_modelo: number;
@@ -89,7 +91,7 @@ export async function analyzeAndPersistSignal(
     const [inserted] = await db.insert(signals).values({
         id_evento: rawPayload.id_evento,
         id_modelo: rawPayload.id_modelo,
-        timestamp: new Date(),
+        timestamp: fmtTs(),
         equipo_evaluado: teamName,
         equipo_local: rawPayload.equipo_local,
         equipo_visitante: rawPayload.equipo_visitante,

@@ -5,6 +5,8 @@ import { db } from '../db';
 import { trades } from '../db/schema';
 import readline from 'readline';
 
+const fmtTs = (d = new Date()) => { const p = (n: number) => n.toString().padStart(2,'0'); return `${p(d.getUTCDate())}/${p(d.getUTCMonth()+1)}/${d.getUTCFullYear()} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}:${p(d.getUTCSeconds())}`; };
+
 dotenv.config();
 
 const DRY_RUN = process.env.DRY_RUN !== 'false'; // default true
@@ -195,7 +197,7 @@ export async function executeMarketOrder(
             const [trade] = await db.insert(trades).values({
                 id_signal: signalId,
                 id_modelo: idModelo,
-                timestamp: new Date(),
+                timestamp: fmtTs(),
                 equipo_evaluado,
                 tipo_operacion,
                 liquidez,
@@ -234,7 +236,7 @@ export async function executeMarketOrder(
             const [trade] = await db.insert(trades).values({
                 id_signal: signalId,
                 id_modelo: idModelo,
-                timestamp: new Date(),
+                timestamp: fmtTs(),
                 equipo_evaluado,
                 tipo_operacion,
                 liquidez,

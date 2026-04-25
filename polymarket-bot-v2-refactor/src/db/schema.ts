@@ -9,8 +9,8 @@ export const modelo = sqliteTable('modelo', {
     descripcion_logica: text('descripcion_logica'),
     estado: text('estado').notNull().default('activo'), // 'activo', 'pausado', 'archivado'
     config_json: text('config_json'),
-    created_at: integer('created_at', { mode: 'timestamp_ms' }).notNull(),
-    updated_at: integer('updated_at', { mode: 'timestamp_ms' }).notNull(),
+    created_at: text('created_at').notNull(), // 'DD/MM/YYYY HH:mm:ss' UTC
+    updated_at: text('updated_at').notNull(), // 'DD/MM/YYYY HH:mm:ss' UTC
 });
 
 // ============================================================
@@ -37,7 +37,7 @@ export const signals = sqliteTable('signals', {
     id_evento: text('id_evento')
         .notNull()
         .references(() => evento.id),
-    timestamp: integer('timestamp', { mode: 'timestamp_ms' }).notNull(),
+    timestamp: text('timestamp').notNull(), // 'DD/MM/YYYY HH:mm:ss' UTC
     equipo_evaluado: text('equipo_evaluado').notNull(),
     equipo_local: text('equipo_local').notNull(),
     equipo_visitante: text('equipo_visitante').notNull(),
@@ -61,7 +61,7 @@ export const trades = sqliteTable('trades', {
     id_modelo: integer('id_modelo')
         .notNull()
         .references(() => modelo.id),
-    timestamp: integer('timestamp', { mode: 'timestamp_ms' }).notNull(),
+    timestamp: text('timestamp').notNull(), // 'DD/MM/YYYY HH:mm:ss' UTC
     equipo_evaluado: text('equipo_evaluado').notNull(),
     tipo_operacion: text('tipo_operacion').notNull(), // 'BUY' | 'SELL'
     liquidez: real('liquidez').notNull().default(0),

@@ -7,6 +7,8 @@ import { db } from './index';
 import { modelo } from './schema';
 import { QUALITY_FILTERS, KELLY_CONFIG } from '../config/filters';
 
+const fmtTs = (d = new Date()) => { const p = (n: number) => n.toString().padStart(2,'0'); return `${p(d.getUTCDate())}/${p(d.getUTCMonth()+1)}/${d.getUTCFullYear()} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}:${p(d.getUTCSeconds())}`; };
+
 const modelos = [
     {
         nombre_estrategia: 'conservador_filtrado',
@@ -22,8 +24,8 @@ const modelos = [
             maxPositionPercent: KELLY_CONFIG.maxPositionPercent,
             oracle: 'pinnacle',
         }),
-        created_at: new Date(),
-        updated_at: new Date(),
+        created_at: fmtTs(),
+        updated_at: fmtTs(),
     },
     {
         nombre_estrategia: 'baseline_ev_positivo',
@@ -35,8 +37,8 @@ const modelos = [
             maxPositionPercent: 1.0,
             oracle: 'pinnacle',
         }),
-        created_at: new Date(),
-        updated_at: new Date(),
+        created_at: fmtTs(),
+        updated_at: fmtTs(),
     },
     {
         nombre_estrategia: 'agresivo_alto_edge',
@@ -48,8 +50,8 @@ const modelos = [
             maxPositionPercent: 0.10,
             oracle: 'pinnacle',
         }),
-        created_at: new Date(),
-        updated_at: new Date(),
+        created_at: fmtTs(),
+        updated_at: fmtTs(),
     },
 ];
 
