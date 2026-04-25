@@ -5,7 +5,7 @@
 Este es un **bot de trading cuantitativo** para mercados de predicción en Polymarket.
 Es un proyecto académico (TFG - Trabajo de Fin de Grado) de Daniel Rey Rostro.
 
-**Estado actual:** v2.3 - Lógica de venta por modelo con filtros invertidos de compra.
+**Estado actual:** v2.4 - Rediseño tabla trades, filtros de ejecución por modelo y rangos ampliados.
 
 ## Objetivo del Sistema
 
@@ -52,9 +52,9 @@ src/
 
 2. **Sin Average Down:** Máximo 1 posición por mercado. El código que permitía recompras fue eliminado y NO debe volver.
 
-3. **Filtros de probabilidad:** El modelo 1 (activo) solo opera en rango 30-70%. Los modelos pausados tienen sus propios umbrales definidos en BD.
+3. **Filtros de probabilidad:** Cada modelo define su propio rango en BD. El modelo activo (`conservador_filtrado`) opera en 19–81%. Los checks globales de EV y Kelly mínimo fueron eliminados — cada modelo es autónomo.
 
-4. **Edge mínimo:** Calculado siempre contra `bestAsk` (precio real de entrada), nunca contra el midpoint. El modelo 1 exige edge > 3%.
+4. **Edge mínimo:** Calculado siempre contra `bestAsk` (precio real de entrada), nunca contra el midpoint. El modelo activo exige edge ≥ 2%.
 
 5. **Kelly fraccional:** Cada modelo tiene su propio `kellyFraction` y `maxPositionPercent` en BD. Ver tabla de modelos más abajo.
 
@@ -93,13 +93,20 @@ src/
 - **Columna `liquidez` en trades:** registra la liquidez disponible en el momento de cada trade
 - **Parámetros de modelos actualizados:** Kelly 50% para todos; modelo 2 sin cap de bankroll
 
-### v2.3 (24 abril 2026) — Estado actual
+### v2.3 (24 abril 2026)
 - **Lógica de venta por modelo:** cada modelo aplica su propio `minEdge` como umbral de salida (`bestBid − prob ≥ minEdge_modelo`), simétrico a la compra
 - **Liquidez bid en ventas:** el check de liquidez mínima se aplica al lado bid del orderbook
 - **Logging de venta para todos los modelos:** antes solo el activo logueaba ventas; ahora los 4 modelos muestran su estado (`[SELL]` / `[HOLD]`)
 - **Fix autopilot — budget vs mutex:** `recordCall()` se verifica después del check de mutex (evita consumir presupuesto en scans bloqueados)
 - **Fix autopilot — jobs duplicados:** los jobs de ventana se cancelan en el reset de medianoche para evitar duplicados tras el job maestro de las 08:30
 - **Logging modelo activo:** el modelo `conservador_filtrado` ahora aparece en consola con el tag `[conservador_filtrado ★]`
+
+### v2.4 (25 abril 2026) — Estado actual
+- **Rediseño tabla `trades`:** eliminadas `equipo_local` y `equipo_visitante`; añadidas `equipo_evaluado` (posición 5), `tipo_operacion` ('BUY'|'SELL') y `id_evento` (última columna, FK a evento)
+- **Eliminados checks globales de ejecución:** ya no se exigen `ev_positive` ni `cappedKelly > 0.5%` en el orchestrator; cada modelo es autónomo en sus filtros
+- **`conservador_filtrado` ampliado:** prob 30–70% → **19–81%**, edge mínimo 3% → **2%**
+- **`kelly_variable` ampliado:** rango central 20–80% → **19–81%**, edge central 3% → **2%** (extremo se mantiene en 5%)
+- **Migración BD ejecutada:** `migrate-trades-v3.ts` — 18 trades históricos transformados al nuevo esquema
 
 ## Fase Actual del Desarrollo
 
@@ -192,17 +199,17 @@ KELLY_CONFIG = {
 
 | ID | Nombre | Estado | Kelly | Cap bankroll | Edge mín | Prob |
 |----|--------|--------|-------|-------------|----------|------|
-| 1 | `conservador_filtrado` | **activo** | 50% | 3% | 3% | 30–70% |
-| 2 | `baseline_ev_positivo` | pausado | 50% | sin límite | 0.5% | sin límite |
-| 3 | `agresivo_alto_edge` | pausado | 50% | 3% | 5% | sin límite |
-| 4 | `kelly_variable` (central) | pausado | 50% | 3% | 3% | 20–80% |
-| 4 | `kelly_variable` (extrema) | pausado | 25% | 3% | 5% | <20% o >80% |
+| 1 | `conservador_filtrado` | **activo** | 50% | 3% | **2%** | **19–81%** |
+| 2 | `baseline_ev_positivo` | pausado | 50% | sin límite | 0% | sin límite |
+| 3 | `agresivo_alto_edge` | pausado | 50% | 10% | 5% | sin límite |
+| 4 | `kelly_variable` (central) | pausado | 50% | 3% | **2%** | **19–81%** |
+| 4 | `kelly_variable` (extrema) | pausado | 25% | 3% | 5% | <19% o >81% |
 
 **Lógica de ejecución multi-modelo (compra):**
 1. Por cada partido matcheado y equipo evaluado, se itera sobre los 4 modelos
 2. Cada modelo comprueba sus propias posiciones: `id_modelo + id_evento + equipo_evaluado`
 3. `edge_compra = prob_pinnacle − bestAsk` (precio real de entrada)
-4. `passesModelFilters` evalúa: rango de probabilidad, edge, EV, Kelly, liquidez, anti-average-down
+4. `passesModelFilters` evalúa: rango de probabilidad, edge mínimo, liquidez, anti-average-down (cada modelo usa su config de BD)
 5. `DRY_RUN=true`: todos los modelos que pasan filtros ejecutan shadow trade en BD
 6. `DRY_RUN=false`: solo el modelo `estado='activo'` envía órdenes reales
 7. En consola: modelo activo con tag `★`, modelos pausados con `🟡 [SHADOW BUY]`
@@ -218,10 +225,14 @@ KELLY_CONFIG = {
 
 ### Schema de trades (columnas en orden)
 ```
-id, id_signal, id_modelo, timestamp, equipo_local, equipo_visitante,
+id, id_signal, id_modelo, timestamp, equipo_evaluado, tipo_operacion,
 liquidez, tokens_adquiridos, cantidad_simulada, cuota_ejecutada,
-kelly_aplicado, trigger, resultado_final
+kelly_aplicado, trigger, resultado_final, id_evento
 ```
+
+- `equipo_evaluado`: el equipo cuyo token YES se opera
+- `tipo_operacion`: `'BUY'` o `'SELL'`
+- `id_evento`: FK a la tabla `evento` (permite JOIN BUY↔SELL del mismo partido)
 
 ## Cómo Ayudarme
 
@@ -260,6 +271,7 @@ Resúmenes técnicos con motivación de cada cambio (útiles para TFG):
 - `docs/sesion-19-abril-2026.md` - Deduplicación playoffs, mercado de empate, columna trigger, ventanas T-28/T-58
 - `docs/sesion-20-abril-2026.md` - Multi-modelo, edge vs bestAsk, liquidez, parámetros Kelly
 - `docs/sesion-23-abril-2026.md` - Limpieza de código muerto, archivos obsoletos y dependencias
+- `docs/sesion-25-abril-2026.md` - Rediseño tabla trades, eliminación checks globales, rangos y edges ampliados
 
 ## Contacto
 
