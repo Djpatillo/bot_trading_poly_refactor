@@ -33,8 +33,8 @@ const ET_TIMEZONE = 'America/New_York';
 // GESTOR DE PRESUPUESTO
 // ============================================
 
-const DAILY_BUDGET = 15;
-const EMERGENCY_BUDGET = 3;         // Reserva dentro del presupuesto total
+const DAILY_BUDGET = 25;
+const EMERGENCY_BUDGET = 10;        // Reserva dentro del presupuesto total
 const SENTINEL_THRESHOLD = 0.04;    // 4% de movimiento en Polymarket para disparar emergencia
 const SOCCER_OFFSET_MIN = 58;       // T-58min para fútbol (post-alineación ~T-60min)
 const NBA_OFFSET_MIN = 28;          // T-28min para NBA (alineaciones ~T-30min)
