@@ -15,7 +15,7 @@ import { fetchOddsWithFallback, calculateVigFreeProbabilities, extractBestOdds, 
 import { initClobClient, getAndLogOrderbook, executeMarketOrder } from './api/clob';
 import { Side } from '@polymarket/clob-client';
 import { calculateKelly, analyzeAndPersistSignal } from './core/analyzer';
-import { QUALITY_FILTERS, KELLY_CONFIG, SPORTS_CONFIG, SportConfig, ModelConfig, passesModelFilters, getKellyParamsForModel } from './config/filters';
+import { QUALITY_FILTERS, SPORTS_CONFIG, SportConfig, ModelConfig, passesModelFilters, getKellyParamsForModel } from './config/filters';
 
 // Cache compartido con el Sentinel: conditionId → { oddsApiProb, commenceTime, sport }
 export const marketPriceCache: Map<string, {
@@ -58,8 +58,7 @@ export async function runOrchestratorCycle(targetSport?: SportConfig, targetEven
     console.log(`[${new Date().toISOString()}] 🔄 ORQUESTADOR v2.0 - ESCANEO [${trigger}]`);
     console.log(`${'='.repeat(60)}`);
     console.log(`   Oráculo: Pinnacle (sharp)`);
-    console.log(`   Filtros: Prob ${QUALITY_FILTERS.minProbability*100}-${QUALITY_FILTERS.maxProbability*100}%, Edge >${QUALITY_FILTERS.minEdge*100}%`);
-    console.log(`   Kelly: ${KELLY_CONFIG.fraction*100}% fraccional, max ${KELLY_CONFIG.maxPositionPercent*100}%`);
+    console.log(`   Filtros: configurados por modelo (ver tabla 'modelo' en BD)`);
     console.log(`   Max posiciones/mercado: ${QUALITY_FILTERS.maxPositionsPerMarket} (sin Average Down)`);
     console.log(`${'='.repeat(60)}\n`);
 
@@ -71,15 +70,17 @@ export async function runOrchestratorCycle(targetSport?: SportConfig, targetEven
         const gammaMarkets = await fetchActiveSportsMarkets();
         console.log(`   ✅ ${gammaMarkets.length} mercados activos\n`);
 
-        // Cargar todos los modelos de la BD (generan señales todos; solo 'activo' ejecuta trades)
+        // Cargar modelos operativos (activo + pausado). Los archivados no generan señales.
         const modelosDB = await db.select().from(modeloTable);
         const todosLosModelos: Array<{ id: number; nombre: string; estado: string; config: ModelConfig }> =
-            modelosDB.map(m => ({
-                id: m.id,
-                nombre: m.nombre_estrategia,
-                estado: m.estado,
-                config: { id: m.id, nombre_estrategia: m.nombre_estrategia, estado: m.estado, ...JSON.parse(m.config_json || '{}') }
-            }));
+            modelosDB
+                .filter(m => m.estado !== 'archivado')
+                .map(m => ({
+                    id: m.id,
+                    nombre: m.nombre_estrategia,
+                    estado: m.estado,
+                    config: { id: m.id, nombre_estrategia: m.nombre_estrategia, estado: m.estado, ...JSON.parse(m.config_json || '{}') }
+                }));
         const isDryRun = process.env.DRY_RUN !== 'false';
         console.log(`   🤖 Modelos: ${todosLosModelos.map(m => `${m.nombre}(${m.estado})`).join(', ')}\n`);
 

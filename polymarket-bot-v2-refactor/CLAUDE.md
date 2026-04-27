@@ -5,7 +5,7 @@
 Este es un **bot de trading cuantitativo** para mercados de predicción en Polymarket.
 Es un proyecto académico (TFG - Trabajo de Fin de Grado) de Daniel Rey Rostro.
 
-**Estado actual:** v2.4 - Rediseño tabla trades, filtros de ejecución por modelo y rangos ampliados.
+**Estado actual:** v2.5 - Consolidación a 2 modelos operativos (baseline + kelly_variable).
 
 ## Objetivo del Sistema
 
@@ -101,12 +101,18 @@ src/
 - **Fix autopilot — jobs duplicados:** los jobs de ventana se cancelan en el reset de medianoche para evitar duplicados tras el job maestro de las 08:30
 - **Logging modelo activo:** el modelo `conservador_filtrado` ahora aparece en consola con el tag `[conservador_filtrado ★]`
 
-### v2.4 (25 abril 2026) — Estado actual
+### v2.4 (25 abril 2026)
 - **Rediseño tabla `trades`:** eliminadas `equipo_local` y `equipo_visitante`; añadidas `equipo_evaluado` (posición 5), `tipo_operacion` ('BUY'|'SELL') y `id_evento` (última columna, FK a evento)
 - **Eliminados checks globales de ejecución:** ya no se exigen `ev_positive` ni `cappedKelly > 0.5%` en el orchestrator; cada modelo es autónomo en sus filtros
 - **`conservador_filtrado` ampliado:** prob 30–70% → **19–81%**, edge mínimo 3% → **2%**
 - **`kelly_variable` ampliado:** rango central 20–80% → **19–81%**, edge central 3% → **2%** (extremo se mantiene en 5%)
 - **Migración BD ejecutada:** `migrate-trades-v3.ts` — 18 trades históricos transformados al nuevo esquema
+
+### v2.5 (27 abril 2026) — Estado actual
+- **Consolidación de modelos:** archivados `conservador_filtrado` y `agresivo_alto_edge`
+- **`baseline_ev_positivo` activado** como modelo principal — captura todas las señales EV+, los sub-conjuntos (conservador/agresivo) se obtienen por post-filtrado analítico sobre los datos
+- **`kelly_variable` conservado** como único modelo paralelo con lógica no replicable por filtrado (Kelly fraccional diferente según zona de probabilidad)
+- **Migración BD:** `migrate-models-v4.ts`
 
 ## Fase Actual del Desarrollo
 
@@ -199,14 +205,14 @@ KELLY_CONFIG = {
 
 | ID | Nombre | Estado | Kelly | Cap bankroll | Edge mín | Prob |
 |----|--------|--------|-------|-------------|----------|------|
-| 1 | `conservador_filtrado` | **activo** | 50% | 3% | **2%** | **19–81%** |
-| 2 | `baseline_ev_positivo` | pausado | 50% | sin límite | 0% | sin límite |
-| 3 | `agresivo_alto_edge` | pausado | 50% | 10% | 5% | sin límite |
-| 4 | `kelly_variable` (central) | pausado | 50% | 3% | **2%** | **19–81%** |
-| 4 | `kelly_variable` (extrema) | pausado | 25% | 3% | 5% | <19% o >81% |
+| 1 | `baseline_ev_positivo` | **activo ★** | 50% | sin límite | 0% | sin límite |
+| 2 | `kelly_variable` (central) | pausado | 50% | 3% | 2% | 19–81% |
+| 2 | `kelly_variable` (extrema) | pausado | 25% | 3% | 5% | <19% o >81% |
+
+> `conservador_filtrado` y `agresivo_alto_edge` están archivados en BD (estado='archivado'). Sus estrategias se reproducen analíticamente como post-filtrado sobre los datos de `baseline_ev_positivo`.
 
 **Lógica de ejecución multi-modelo (compra):**
-1. Por cada partido matcheado y equipo evaluado, se itera sobre los 4 modelos
+1. Por cada partido matcheado y equipo evaluado, se itera sobre los modelos con estado != 'archivado'
 2. Cada modelo comprueba sus propias posiciones: `id_modelo + id_evento + equipo_evaluado`
 3. `edge_compra = prob_pinnacle − bestAsk` (precio real de entrada)
 4. `passesModelFilters` evalúa: rango de probabilidad, edge mínimo, liquidez, anti-average-down (cada modelo usa su config de BD)
