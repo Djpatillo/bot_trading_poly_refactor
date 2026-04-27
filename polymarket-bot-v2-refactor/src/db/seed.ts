@@ -32,8 +32,8 @@ const modelos = [
         config_json: JSON.stringify({
             kellyFractionNormal: 0.50,
             kellyFractionExtreme: 0.25,
-            minEdgeNormal: 0.02,
-            minEdgeExtreme: 0.05,
+            minEdgeNormal: 0,
+            minEdgeExtreme: 0,
             extremeThresholdLow: 0.19,
             extremeThresholdHigh: 0.81,
             maxPositionPercent: 0.03,
