@@ -153,6 +153,19 @@ export async function runOrchestratorCycle(targetSport?: SportConfig, targetEven
                     continue;
                 }
 
+                // Trigger efectivo: si el crono fue programado para un offset concreto (T-58, T-28...)
+                // y este partido no es el objetivo directo (su kickoff no coincide con el offset ±20min),
+                // se marca como _SCAN para distinguirlo del partido que disparó la ventana.
+                let effectiveTrigger = trigger;
+                const windowOffsetMatch = trigger.match(/^WINDOW_.+_T(\d+)$/);
+                if (windowOffsetMatch) {
+                    const windowOffsetMin = parseInt(windowOffsetMatch[1]);
+                    const minutesUntilEvent = hoursUntilEvent * 60;
+                    if (Math.abs(minutesUntilEvent - windowOffsetMin) > 20) {
+                        effectiveTrigger = `${trigger}_SCAN`;
+                    }
+                }
+
                 // Extraer odds del bookmaker sharp
                 const oddsInfo = extractBestOdds(event);
                 if (!oddsInfo) {
@@ -384,7 +397,7 @@ export async function runOrchestratorCycle(targetSport?: SportConfig, targetEven
                                     id_modelo: modeloRow.id,
                                     equipo_local: home,
                                     equipo_visitante: away,
-                                    trigger,
+                                    trigger: effectiveTrigger,
                                 },
                                 kellyParams,
                                 isActiveModel
@@ -422,7 +435,7 @@ export async function runOrchestratorCycle(targetSport?: SportConfig, targetEven
                                         clobClient, target.tokenId, Side.BUY, tokenAmount, ob.bestAsk,
                                         polyMarket.condition_id, kellyResult.ev_percentage,
                                         MAX_BANKROLL, target.name, event.id, askLiquidity, kellyResult.cappedKelly,
-                                        signalId, modeloRow.id, trigger
+                                        signalId, modeloRow.id, effectiveTrigger
                                     );
                                     await db.update(signals).set({ trade: true }).where(eq(signals.id, signalId));
                                     if (isActiveModel) tradesExecuted++;
@@ -462,7 +475,7 @@ export async function runOrchestratorCycle(targetSport?: SportConfig, targetEven
                                         await executeMarketOrder(
                                             clobClient, target.tokenId, Side.SELL, balanceTokens, bestBid,
                                             polyMarket.condition_id, sellEdge,
-                                            MAX_BANKROLL, target.name, event.id, bidLiquidity, 0, signalId, modeloRow.id, trigger
+                                            MAX_BANKROLL, target.name, event.id, bidLiquidity, 0, signalId, modeloRow.id, effectiveTrigger
                                         );
                                         if (isActiveModel) tradesExecuted++;
                                     } else {
