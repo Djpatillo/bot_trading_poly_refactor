@@ -32,7 +32,7 @@ const modelos = [
         config_json: JSON.stringify({
             minProbability: 0.19,
             maxProbability: 0.81,
-            minEdge: 0.02,
+            minEdge: 0.0125,
             minLiquidityUsd: QUALITY_FILTERS.minLiquidityUsd,
             maxPositionsPerMarket: QUALITY_FILTERS.maxPositionsPerMarket,
             kellyFraction: 0.50,
@@ -47,7 +47,7 @@ const modelos = [
         descripcion_logica: 'Edge ≥ 5%, sin filtro de probabilidad. Modelo independiente: solo entra cuando el edge es alto, sin quemar el slot del partido a edges menores.',
         estado: 'pausado',
         config_json: JSON.stringify({
-            minEdge: 0.05,
+            minEdge: 0.025,
             minLiquidityUsd: QUALITY_FILTERS.minLiquidityUsd,
             maxPositionsPerMarket: QUALITY_FILTERS.maxPositionsPerMarket,
             kellyFraction: 0.50,
@@ -64,8 +64,8 @@ const modelos = [
         config_json: JSON.stringify({
             kellyFractionNormal: 0.50,
             kellyFractionExtreme: 0.25,
-            minEdgeNormal: 0,
-            minEdgeExtreme: 0,
+            minEdgeNormal: 0.0125,
+            minEdgeExtreme: 0.0125,
             extremeThresholdLow: 0.19,
             extremeThresholdHigh: 0.81,
             maxPositionPercent: 0.03,
