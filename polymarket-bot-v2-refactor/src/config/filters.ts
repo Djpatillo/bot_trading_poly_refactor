@@ -243,7 +243,7 @@ export function passesModelFilters(
     return { passes: false, reason: `Prob muy alta: ${(probability * 100).toFixed(1)}% > ${config.maxProbability * 100}%` };
   }
   if (edge < effectiveMinEdge) {
-    return { passes: false, reason: `Edge insuficiente: ${(edge * 100).toFixed(2)}% < ${(effectiveMinEdge * 100).toFixed(0)}%` };
+    return { passes: false, reason: `Edge insuficiente: ${(edge * 100).toFixed(2)}% < ${(effectiveMinEdge * 100).toFixed(2)}%` };
   }
   if (config.minEvPercentage !== undefined && evPercentage < config.minEvPercentage) {
     return { passes: false, reason: `EV% insuficiente: ${(evPercentage * 100).toFixed(2)}%` };
