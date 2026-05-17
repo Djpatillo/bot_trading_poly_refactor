@@ -70,7 +70,8 @@ export const trades = sqliteTable('trades', {
     cuota_ejecutada: real('cuota_ejecutada').notNull(),
     kelly_aplicado: real('kelly_aplicado').notNull(),
     trigger: text('trigger'),
-    resultado_final: text('resultado_final'), // 'win', 'loss', NULL si pendiente
+    resultado_final: text('resultado_final'), // 'win' | 'loss' | NULL si pendiente
+    anomalia: text('anomalia'),               // 'BUG(evento lejano)' | NULL
     id_evento: text('id_evento')
         .notNull()
         .references(() => evento.id),
