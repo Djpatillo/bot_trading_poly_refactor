@@ -82,9 +82,6 @@ async function main() {
         {
             id_evento: targetMatch.id,
             id_modelo: 1,
-            equipo_local: targetMatch.home_team,
-            equipo_visitante: targetMatch.away_team,
-            trigger: 'MANUAL',
         }
     );
 

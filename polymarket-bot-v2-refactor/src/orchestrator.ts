@@ -25,7 +25,7 @@ export const marketPriceCache: Map<string, {
 }> = new Map();
 import { eq, and } from 'drizzle-orm';
 import { db } from './db';
-import { trades, signals, evento, modelo as modeloTable } from './db/schema';
+import { trade, signal, evento, modelo as modeloTable } from './db/schema';
 
 
 dotenv.config();
@@ -74,12 +74,12 @@ export async function runOrchestratorCycle(targetSport?: SportConfig, targetEven
         const modelosDB = await db.select().from(modeloTable);
         const todosLosModelos: Array<{ id: number; nombre: string; estado: string; config: ModelConfig }> =
             modelosDB
-                .filter(m => m.estado !== 'archivado')
+                .filter(m => m.estado_simulacion !== 'archivado')
                 .map(m => ({
-                    id: m.id,
+                    id: m.id_modelo,
                     nombre: m.nombre_estrategia,
-                    estado: m.estado,
-                    config: { id: m.id, nombre_estrategia: m.nombre_estrategia, estado: m.estado, ...JSON.parse(m.config_json || '{}') }
+                    estado: m.estado_simulacion,
+                    config: { id: m.id_modelo, nombre_estrategia: m.nombre_estrategia, estado: m.estado_simulacion }
                 }));
         const isDryRun = process.env.DRY_RUN !== 'false';
         console.log(`   🤖 Modelos: ${todosLosModelos.map(m => `${m.nombre}(${m.estado})`).join(', ')}\n`);
@@ -332,8 +332,7 @@ export async function runOrchestratorCycle(targetSport?: SportConfig, targetEven
                     const fechaTipoff = `${pad(dt.getUTCDate())}/${pad(dt.getUTCMonth()+1)}/${dt.getUTCFullYear()} ${pad(dt.getUTCHours())}:${pad(dt.getUTCMinutes())}:${pad(dt.getUTCSeconds())}`;
 
                     await db.insert(evento).values({
-                        id: event.id,
-                        liga: sport.name,
+                        id_evento: event.id,
                         equipo_local: home,
                         equipo_visitante: away,
                         fecha_tipoff: fechaTipoff,
@@ -370,18 +369,18 @@ export async function runOrchestratorCycle(targetSport?: SportConfig, targetEven
                             const kellyParams = getKellyParamsForModel(modeloRow.config, target.prob);
                             const kellyForModel = calculateKelly(target.prob, ob.midpoint, kellyParams.fraction, kellyParams.maxPositionPercent);
 
-                            // Contar posiciones de este modelo (cada uno tiene su propio historial)
+                            // Contar posiciones de este modelo (anti-average-down por modelo)
                             const existingTrades = await db
-                                .select({ tokens_adquiridos: trades.tokens_adquiridos })
-                                .from(trades)
-                                .innerJoin(signals, eq(trades.id_signal, signals.id))
+                                .select({ tipo_orden: trade.tipo_orden, cantidad_simulada: trade.cantidad_simulada })
+                                .from(trade)
+                                .innerJoin(signal, eq(trade.id_signal, signal.id_signal))
                                 .where(and(
-                                    eq(signals.id_evento, event.id),
-                                    eq(signals.equipo_evaluado, target.name),
-                                    eq(signals.id_modelo, modeloRow.id)
+                                    eq(signal.id_evento, event.id),
+                                    eq(signal.id_modelo, modeloRow.id)
                                 ));
-                            const currentPositions = existingTrades.filter(t => t.tokens_adquiridos > 0).length;
-                            const balanceTokens = existingTrades.reduce((sum, t) => sum + t.tokens_adquiridos, 0);
+                            const currentPositions = existingTrades.filter(t => t.tipo_orden === 'BUY').length;
+                            const balanceTokens = existingTrades.reduce((sum, t) =>
+                                sum + (t.tipo_orden === 'BUY' ? t.cantidad_simulada : -t.cantidad_simulada), 0);
 
                             const filterResult = passesModelFilters(
                                 target.prob, edge, kellyForModel.ev_percentage, kellyForModel.cappedKelly,
@@ -395,9 +394,6 @@ export async function runOrchestratorCycle(targetSport?: SportConfig, targetEven
                                 {
                                     id_evento: event.id,
                                     id_modelo: modeloRow.id,
-                                    equipo_local: home,
-                                    equipo_visitante: away,
-                                    trigger: effectiveTrigger,
                                 },
                                 kellyParams,
                                 isActiveModel
@@ -437,7 +433,6 @@ export async function runOrchestratorCycle(targetSport?: SportConfig, targetEven
                                         MAX_BANKROLL, target.name, event.id, askLiquidity, kellyResult.cappedKelly,
                                         signalId, modeloRow.id, effectiveTrigger
                                     );
-                                    await db.update(signals).set({ trade: true }).where(eq(signals.id, signalId));
                                     if (isActiveModel) tradesExecuted++;
                                 } else {
                                     if (isActiveModel) console.log(`      ⏭️ [HOLD] Ya existe posición (${currentPositions}). Sin Average Down.`);

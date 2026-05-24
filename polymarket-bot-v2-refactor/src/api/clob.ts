@@ -2,7 +2,7 @@ import { ClobClient, Side, OrderType } from '@polymarket/clob-client';
 import { Wallet, providers } from 'ethers';
 import dotenv from 'dotenv';
 import { db } from '../db';
-import { trades } from '../db/schema';
+import { trade } from '../db/schema';
 import readline from 'readline';
 
 const fmtTs = (d = new Date()) => { const p = (n: number) => n.toString().padStart(2,'0'); return `${p(d.getUTCDate())}/${p(d.getUTCMonth()+1)}/${d.getUTCFullYear()} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}:${p(d.getUTCSeconds())}`; };
@@ -194,22 +194,14 @@ export async function executeMarketOrder(
     try {
         if (DRY_RUN) {
             console.log(`[SIMULACIÓN] Guardando orden simulada en DB...`);
-            const [trade] = await db.insert(trades).values({
+            const [tradeRecord] = await db.insert(trade).values({
                 id_signal: signalId,
-                id_modelo: idModelo,
-                timestamp: fmtTs(),
-                equipo_evaluado,
-                tipo_operacion,
-                liquidez,
-                tokens_adquiridos: tokensAcquired,
-                kelly_aplicado: kellyFraction,
+                tipo_orden: tipo_operacion,
                 cantidad_simulada: investmentDollars,
                 cuota_ejecutada: price,
-                trigger,
-                id_evento,
-            }).returning({ id: trades.id });
+            }).returning({ id_trade: trade.id_trade });
 
-            console.log(`[OK] Orden simulada #${trade.id} registrada en trades`);
+            console.log(`[OK] Orden simulada #${tradeRecord.id_trade} registrada en trade`);
         } else {
             console.log(`[🔥 ENVIANDO ORDEN A MAINNET] Ejecutando orden en Polymarket...`);
 
@@ -233,22 +225,14 @@ export async function executeMarketOrder(
             );
             console.log(`[RESPUESTA CLOB L2]:`, result);
 
-            const [trade] = await db.insert(trades).values({
+            const [tradeRecord] = await db.insert(trade).values({
                 id_signal: signalId,
-                id_modelo: idModelo,
-                timestamp: fmtTs(),
-                equipo_evaluado,
-                tipo_operacion,
-                liquidez,
-                tokens_adquiridos: tokensAcquired,
-                kelly_aplicado: kellyFraction,
+                tipo_orden: tipo_operacion,
                 cantidad_simulada: investmentDollars,
                 cuota_ejecutada: price,
-                trigger,
-                id_evento,
-            }).returning({ id: trades.id });
+            }).returning({ id_trade: trade.id_trade });
 
-            console.log(`[ÉXITO] Trade real #${trade.id} guardado en DB.`);
+            console.log(`[ÉXITO] Trade real #${tradeRecord.id_trade} guardado en DB.`);
         }
     } catch (e) {
         console.error(`[ERROR] Fallo ejecutando order:`, e);

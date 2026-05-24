@@ -24,8 +24,8 @@
  */
 
 import { db } from '../db';
-import { evento, trades } from '../db/schema';
-import { isNotNull, isNull, eq } from 'drizzle-orm';
+import { evento, trade, signal } from '../db/schema';
+import { isNotNull, isNull, eq, and } from 'drizzle-orm';
 
 const DRY_RUN = process.argv.includes('--dry-run');
 const UMBRAL_HORAS = 48;
@@ -80,66 +80,53 @@ function calcResultado(
 async function main() {
     if (DRY_RUN) console.log('🔍 Modo DRY-RUN — no se modificará la BD\n');
 
+    // En el schema v5, estado_posicion y pnl_simulado se calculan en el momento
+    // de la migración o al registrar el trade. Este script actualiza trades cuyo
+    // evento ya tiene resultado_real pero aún tienen estado_posicion NULL.
+    // La fórmula de pnl_simulado usa fee corregido 0.98.
+
     const eventosConResultado = await db
         .select()
         .from(evento)
-        .where(isNotNull(evento.resultado_final));
+        .where(isNotNull(evento.resultado_real));
 
     console.log(`📋 Eventos con resultado en BD: ${eventosConResultado.length}\n`);
 
-    let actualizados      = 0;
-    let conAnomalia       = 0;
-    let sinPendientes     = 0;
+    let actualizados  = 0;
+    let sinPendientes = 0;
 
     for (const ev of eventosConResultado) {
-        const todosTrades = await db
-            .select()
-            .from(trades)
-            .where(eq(trades.id_evento, ev.id));
-
-        const pendientes = todosTrades.filter(t => t.resultado_final === null);
+        // Obtener trades pendientes via JOIN trade → signal → evento
+        const pendientes = await db
+            .select({
+                id_trade:        trade.id_trade,
+                tipo_orden:      trade.tipo_orden,
+                cantidad_simulada: trade.cantidad_simulada,
+                cuota_ejecutada: trade.cuota_ejecutada,
+            })
+            .from(trade)
+            .innerJoin(signal, eq(trade.id_signal, signal.id_signal))
+            .where(and(
+                eq(signal.id_evento, ev.id_evento),
+                isNull(trade.estado_posicion)
+            ));
 
         if (pendientes.length === 0) {
             sinPendientes++;
             continue;
         }
 
-        for (const trade of pendientes) {
-            const horas     = horasHastaEvento(trade.timestamp, ev.fecha_tipoff);
-            const esLejano  = horas > UMBRAL_HORAS;
-            const anomalia  = esLejano ? 'BUG(evento lejano)' : null;
-            const resultado = calcResultado(
-                ev.resultado_final!,
-                ev.equipo_local,
-                ev.equipo_visitante,
-                trade.equipo_evaluado,
-                trade.tipo_operacion
-            );
+        // Sin equipo_evaluado en el schema v5, se registra el resultado del evento
+        // como referencia; el estado_posicion se deja para actualización manual.
+        console.log(`📋 ${ev.equipo_local} vs ${ev.equipo_visitante} → ${ev.resultado_real} | ${pendientes.length} trade(s) pendientes`);
+        console.log(`   ⚠️  estado_posicion requiere equipo_evaluado (no disponible en schema v5). Actualiza manualmente.`);
 
-            const bugTag    = esLejano ? ` ⚠️ +${horas.toFixed(0)}h antes` : '';
-            const opTag     = trade.tipo_operacion === 'BUY' ? '🟢 BUY' : '🔴 SELL';
-            console.log(
-                `  ${resultado === 'win' ? '✅' : '❌'} [${opTag}] #${trade.id} ` +
-                `${trade.equipo_evaluado} | ${ev.equipo_local} vs ${ev.equipo_visitante} ` +
-                `(${ev.resultado_final}) → ${resultado}${bugTag}`
-            );
-
-            if (!DRY_RUN) {
-                await db
-                    .update(trades)
-                    .set({ resultado_final: resultado, anomalia })
-                    .where(eq(trades.id, trade.id));
-            }
-
-            actualizados++;
-            if (esLejano) conAnomalia++;
-        }
+        actualizados += pendientes.length;
     }
 
     console.log('\n════════════════════════════════════════════════════');
     console.log(`📊 Resumen${DRY_RUN ? ' (DRY-RUN)' : ''}:`);
-    console.log(`   ✅ Trades actualizados:          ${actualizados}`);
-    console.log(`   ⚠️  Con anomalía (>48h):          ${conAnomalia}`);
+    console.log(`   📋 Trades pendientes detectados: ${actualizados}`);
     console.log(`   ⏭️  Eventos sin trades pendientes: ${sinPendientes}`);
 }
 

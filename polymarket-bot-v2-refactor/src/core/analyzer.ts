@@ -1,5 +1,5 @@
 import { db } from '../db';
-import { signals } from '../db/schema';
+import { signal } from '../db/schema';
 import { KELLY_CONFIG } from '../config/filters';
 
 const fmtTs = (d = new Date()) => { const p = (n: number) => n.toString().padStart(2,'0'); return `${p(d.getUTCDate())}/${p(d.getUTCMonth()+1)}/${d.getUTCFullYear()} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}:${p(d.getUTCSeconds())}`; };
@@ -7,9 +7,6 @@ const fmtTs = (d = new Date()) => { const p = (n: number) => n.toString().padSta
 interface SignalPayload {
     id_evento: string;
     id_modelo: number;
-    equipo_local: string;
-    equipo_visitante: string;
-    trigger: string;
 }
 
 interface KellyResult {
@@ -88,25 +85,19 @@ export async function analyzeAndPersistSignal(
         }
     }
 
-    const [inserted] = await db.insert(signals).values({
+    const [inserted] = await db.insert(signal).values({
         id_evento: rawPayload.id_evento,
         id_modelo: rawPayload.id_modelo,
         timestamp: fmtTs(),
-        equipo_evaluado: teamName,
-        equipo_local: rawPayload.equipo_local,
-        equipo_visitante: rawPayload.equipo_visitante,
         prob_oddsapi: realProbability,
-        prob_polymarket: polymarketPrice,
-        edge: kellyData.edge,
+        cuota_polymarket: polymarketPrice,
         ev_calculado: kellyData.ev_percentage,
         kelly_sugerido: kellyData.cappedKelly,
-        trigger: rawPayload.trigger,
-        trade: false,
-    }).returning({ id: signals.id });
+    }).returning({ id_signal: signal.id_signal });
 
     if (verbose) {
-        console.log(`   💾 Señal #${inserted.id} guardada`);
+        console.log(`   💾 Señal #${inserted.id_signal} guardada`);
     }
 
-    return { kellyResult: kellyData, signalId: inserted.id };
+    return { kellyResult: kellyData, signalId: inserted.id_signal };
 }

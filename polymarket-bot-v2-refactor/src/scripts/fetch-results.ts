@@ -23,8 +23,8 @@
 
 import 'dotenv/config';
 import { db } from '../db';
-import { evento, trades } from '../db/schema';
-import { isNull, and, or, eq } from 'drizzle-orm';
+import { evento } from '../db/schema';
+import { isNull, eq } from 'drizzle-orm';
 import fetch from 'node-fetch';
 import { SPORTS_CONFIG } from '../config/filters';
 
@@ -247,7 +247,7 @@ async function main() {
     const now = new Date();
 
     // 1. Eventos pasados sin resultado
-    const todosEventos = await db.select().from(evento).where(isNull(evento.resultado_final));
+    const todosEventos = await db.select().from(evento).where(isNull(evento.resultado_real));
     const pasados = todosEventos.filter(e => parseFecha(e.fecha_tipoff) < now);
     const futuros = todosEventos.filter(e => parseFecha(e.fecha_tipoff) >= now);
 
@@ -291,19 +291,20 @@ async function main() {
         let resultado: 'local' | 'visitante' | 'empate' | null = null;
         let fuente = '';
 
-        // A) The Odds API por ID
-        if (oddsMap.has(ev.id)) {
-            resultado = oddsMap.get(ev.id)!;
+        // A) The Odds API por ID exacto
+        if (oddsMap.has(ev.id_evento)) {
+            resultado = oddsMap.get(ev.id_evento)!;
             fuente = 'OddsAPI';
         }
 
         // B) ESPN por equipo + fecha
+        // Nota: la columna 'liga' fue eliminada del schema v5. Se intenta matching
+        // contra todos los deportes configurados en ESPN_CONFIG.
         if (!resultado) {
-            const conf = ESPN_CONFIG[ev.liga];
-            if (conf) {
-                const dt = parseFecha(ev.fecha_tipoff);
-                const dateStr = espnDate(dt, ev.liga);
-                const cacheKey = `${ev.liga}_${dateStr}`;
+            const dt = parseFecha(ev.fecha_tipoff);
+            for (const [ligaKey, conf] of Object.entries(ESPN_CONFIG)) {
+                const dateStr = espnDate(dt, ligaKey);
+                const cacheKey = `${ligaKey}_${dateStr}`;
 
                 if (!espnCache.has(cacheKey)) {
                     const games = await fetchEspnGames(conf.sport, conf.league, dateStr);
@@ -319,50 +320,34 @@ async function main() {
                 if (match) {
                     if (!match.completed) {
                         aún_en_progreso++;
-                        console.log(`⏳ En progreso: ${ev.equipo_local} vs ${ev.equipo_visitante} (${ev.liga})`);
-                        continue;
+                        console.log(`⏳ En progreso: ${ev.equipo_local} vs ${ev.equipo_visitante}`);
+                        break;
                     }
                     resultado = match.result;
-                    fuente = 'ESPN';
+                    fuente = `ESPN(${ligaKey})`;
+                    break;
                 }
             }
         }
 
         if (!resultado) {
             noEncontrados++;
-            console.log(`❓ No encontrado: ${ev.equipo_local} vs ${ev.equipo_visitante} (${ev.liga} | ${ev.fecha_tipoff})`);
+            console.log(`❓ No encontrado: ${ev.equipo_local} vs ${ev.equipo_visitante} (${ev.fecha_tipoff})`);
             continue;
         }
 
-        // C) Actualizar evento y trades
+        // C) Actualizar evento.resultado_real
         const label = resultado === 'local'     ? ev.equipo_local :
                       resultado === 'visitante'  ? ev.equipo_visitante : 'EMPATE';
 
-        // Trades vinculados que necesitan resultado (NULL o 'PENDIENTE')
-        const relatedTrades = await db
-            .select()
-            .from(trades)
-            .where(and(
-                eq(trades.id_evento, ev.id),
-                or(isNull(trades.resultado_final), eq(trades.resultado_final, 'PENDIENTE'))
-            ));
-
         if (!DRY_RUN) {
             await db.update(evento)
-                .set({ resultado_final: resultado })
-                .where(eq(evento.id, ev.id));
-
-            for (const t of relatedTrades) {
-                const res = calcTradeResult(resultado, ev.equipo_local, ev.equipo_visitante, t.equipo_evaluado, t.tipo_operacion);
-                await db.update(trades)
-                    .set({ resultado_final: res })
-                    .where(eq(trades.id, t.id));
-            }
+                .set({ resultado_real: resultado })
+                .where(eq(evento.id_evento, ev.id_evento));
         }
 
         actualizados++;
-        const tradesTag = relatedTrades.length > 0 ? ` | ${relatedTrades.length} trade(s)` : ' | sin trades pendientes';
-        console.log(`✅ [${fuente}] ${ev.equipo_local} vs ${ev.equipo_visitante} → ${label}${tradesTag}`);
+        console.log(`✅ [${fuente}] ${ev.equipo_local} vs ${ev.equipo_visitante} → ${label}`);
     }
 
     // 5. Resumen
