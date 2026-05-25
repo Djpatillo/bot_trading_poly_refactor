@@ -75,15 +75,16 @@ function calcResultados(trades: TradeRow[]) {
     const sell = { n: 0, wins: 0, staked: 0, pnl: 0 };
 
     for (const t of trades) {
-        const pnl = t.pnl_simulado ?? 0;
+        const pnl    = t.pnl_simulado ?? 0;
+        const valido = t.pnl_simulado !== null; // excluye datos anómalos del cálculo financiero
         if (t.tipo_orden === 'BUY') {
             buy.n++;
-            buy.staked += t.cantidad_simulada;
+            if (valido) buy.staked += t.cantidad_simulada;
             if (t.estado_posicion === 'win') buy.wins++;
             buy.pnl += pnl;
         } else {
             sell.n++;
-            sell.staked += t.cantidad_simulada;
+            if (valido) sell.staked += t.cantidad_simulada;
             if (t.estado_posicion === 'win') sell.wins++;
             sell.pnl += pnl;
         }
