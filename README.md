@@ -1,171 +1,91 @@
-# Polymarket Trading Bot v2.0
+# Bot de Trading Cuantitativo — Polymarket
 
-Bot de trading cuantitativo para mercados de predicción en Polymarket, basado en la detección de ineficiencias matemáticas entre bookmakers sharp y mercados descentralizados.
-
-## 🔄 Cambios en v2.0
-
-Esta versión corrige los errores críticos identificados en el análisis forense de v1:
-
-| Aspecto | v1 (0% win rate) | v2.0 |
-|---------|------------------|------|
-| **Oráculo** | DraftKings (soft, sesgado) | **Pinnacle** (sharp, eficiente) |
-| **Average Down** | Hasta 3 recompras | **Eliminado** (máx 1 posición) |
-| **Filtro probabilidad** | Ninguno | **30-70%** |
-| **Edge mínimo** | 0% (cualquier EV+) | **>3%** |
-| **Kelly** | 50% (agresivo) | **25%** (conservador) |
-| **Cap por trade** | Sin límite | **3% del bankroll** |
-
-## 🏗️ Arquitectura
-
-```
-┌─────────────────────────────────────────────────────────────┐
-│                    THE ODDS API                             │
-│  ┌─────────────┐  ┌─────────────┐  ┌─────────────────────┐  │
-│  │  Pinnacle   │  │  Betfair    │  │  DraftKings (bkp)   │  │
-│  │  (Sharp)    │  │  (Fallback) │  │  (Comparación)      │  │
-│  └──────┬──────┘  └──────┬──────┘  └──────────┬──────────┘  │
-└─────────┼────────────────┼─────────────────────┼────────────┘
-          │                │                     │
-          └────────────────┼─────────────────────┘
-                           ▼
-┌─────────────────────────────────────────────────────────────┐
-│                    ORQUESTADOR v2.0                         │
-│  ┌─────────────────────────────────────────────────────┐    │
-│  │  FILTROS DE CALIDAD                                 │    │
-│  │  • Probabilidad: 30% - 70%                          │    │
-│  │  • Edge mínimo: >3%                                 │    │
-│  │  • Liquidez: >$500                                  │    │
-│  │  • Max posiciones/mercado: 1 (SIN AVERAGE DOWN)     │    │
-│  └─────────────────────────────────────────────────────┘    │
-│  ┌─────────────────────────────────────────────────────┐    │
-│  │  KELLY FRACCIONAL                                   │    │
-│  │  • Fracción: 25%                                    │    │
-│  │  • Cap máximo: 3% del bankroll                      │    │
-│  └─────────────────────────────────────────────────────┘    │
-└─────────────────────────────────────────────────────────────┘
-          │
-          ▼
-┌─────────────────────────────────────────────────────────────┐
-│                    POLYMARKET CLOB                          │
-│  Ejecución de órdenes en Polygon L2                         │
-└─────────────────────────────────────────────────────────────┘
-```
-
-## 📦 Instalación
-
-```bash
-# Clonar/descargar el proyecto
-cd polymarket-bot-v2
-
-# Instalar dependencias
-npm install
-
-# Configurar variables de entorno
-cp .env.example .env
-# Editar .env con tus API keys
-```
-
-## ⚙️ Configuración
-
-### Variables de Entorno (.env)
-
-```env
-# Polymarket (Polygon)
-PRIVATE_KEY="tu_clave_privada"
-
-# The Odds API (https://the-odds-api.com/)
-THE_ODDS_API_KEY="tu_api_key"
-
-# Modo de operación
-DRY_RUN=true              # true = simulación, false = real
-ENABLE_TRADING=false      # Seguro adicional para Mainnet
-MAX_BANKROLL=100          # Bankroll simulado en USD
-```
-
-### Filtros de Calidad (src/config/filters.ts)
-
-Los filtros están configurados para evitar los errores de v1:
-
-```typescript
-QUALITY_FILTERS = {
-  minProbability: 0.30,      // No underdogs extremos
-  maxProbability: 0.70,      // No favoritos extremos
-  minEdge: 0.03,             // 3% mínimo
-  minLiquidityUsd: 500,      // Liquidez suficiente
-  maxPositionsPerMarket: 1,  // SIN AVERAGE DOWN
-}
-```
-
-## 🚀 Uso
-
-### Escaneo Manual (una vez)
-```bash
-npx tsx src/orchestrator.ts
-```
-
-### Autopilot (scheduler automático)
-```bash
-npm start
-# o
-npx tsx src/autopilot.ts
-```
-
-El autopilot:
-1. Se ejecuta a las 09:00 AM ET
-2. Obtiene el calendario de partidos del día
-3. Programa escaneos a T-12h, T-4h, T-2h, T-1h, T-45m, T-30m, T-15m de cada partido
-
-### Tests
-```bash
-# Test de matching entre APIs
-npx tsx src/test-match.ts
-
-# Test del cerebro cuantitativo
-npx tsx src/test-analyzer.ts
-```
-
-## 📊 Base de Datos
-
-SQLite con las siguientes tablas:
-
-- **markets**: Mercados de Polymarket
-- **signals**: Data Lake con TODAS las señales (evita sesgo de supervivencia)
-- **trades**: Operaciones ejecutadas (simuladas o reales)
-- **orderbook_snapshots**: Capturas del libro de órdenes
-- **circuit_breaker_logs**: Logs de protección de rate limits
-
-## 🛡️ Protecciones
-
-1. **DRY_RUN**: Por defecto en `true`, no ejecuta trades reales
-2. **ENABLE_TRADING**: Doble seguro, debe ser `true` para Mainnet
-3. **REQUIRE_MANUAL_CONFIRMATION**: Pide confirmación en consola
-4. **Circuit Breaker**: Límite de llamadas diarias a The Odds API
-5. **Mutex Lock**: Evita escaneos paralelos (race conditions)
-
-## 📁 Estructura
-
-```
-src/
-├── api/
-│   ├── theoddsapi.ts    # Cliente The Odds API (Pinnacle)
-│   ├── gamma.ts         # Cliente Polymarket Gamma API
-│   └── clob.ts          # Cliente Polymarket CLOB (ejecución)
-├── config/
-│   └── filters.ts       # Filtros de calidad y Kelly
-├── core/
-│   └── analyzer.ts      # Cerebro cuantitativo (Kelly, EV)
-├── db/
-│   ├── schema.ts        # Schema SQLite (Drizzle)
-│   └── index.ts         # Cliente BD
-├── orchestrator.ts      # Loop principal de escaneo
-└── autopilot.ts         # Scheduler automático
-```
-
-## ⚠️ Disclaimer
-
-Este proyecto es para fines educativos y de investigación. Opera en modo simulación por defecto. El trading en mercados de predicción conlleva riesgo de pérdida de capital.
+**Autor:** Daniel Rey Rostro  
+**Proyecto:** Proyecto de Fin de Ciclo  
+**Versión:** 2.5 — Mayo 2026
 
 ---
 
-*Proyecto de Fin de Ciclo - Daniel Rey Rostro*
-*v2.0 - Marzo 2026*
+## ¿Qué hace este sistema?
+
+El bot detecta ineficiencias matemáticas entre el bookmaker sharp **Pinnacle** (oráculo de probabilidades) y el mercado de predicción descentralizado **Polymarket**. Cuando la probabilidad implícita de Pinnacle supera el precio de Polymarket en al menos un margen mínimo (*edge*), el sistema calcula el tamaño óptimo de apuesta con el criterio de Kelly fraccional y registra el trade en una base de datos SQLite.
+
+Todo opera en **modo simulación** por defecto (`DRY_RUN=true`): no se mueve dinero real.
+
+---
+
+## Inicio rápido — guía para el evaluador
+
+### Paso 1 — Requisitos
+
+- **Node.js v18+** → [nodejs.org](https://nodejs.org)
+- **Git** → [git-scm.com](https://git-scm.com)
+
+### Paso 2 — Clonar e instalar
+
+```bash
+git clone https://github.com/Djpatillo/bot_trading_poly_refactor.git
+cd bot_trading_poly_refactor/polymarket-bot-v2-refactor
+npm install
+```
+
+### Paso 3 — Consultar la rentabilidad por modelo
+
+**Resumen comparativo de todos los modelos:**
+```bash
+npx tsx src/scripts/resumen-modelos.ts
+```
+
+**Detalle completo de un modelo:**
+```bash
+npx tsx src/scripts/analisis-modelo.ts baseline_ev_positivo
+npx tsx src/scripts/analisis-modelo.ts kelly_variable
+npx tsx src/scripts/analisis-modelo.ts conservador_filtrado
+```
+
+### Paso 4 — Explorar la base de datos (opcional)
+
+Abre el fichero `polymarket_bot.sqlite` con **DBeaver Community** (gratuito):
+
+1. Descarga DBeaver en [dbeaver.io/download](https://dbeaver.io/download/)
+2. `Database → New Database Connection → SQLite`
+3. Browse hasta `polymarket_bot.sqlite` dentro de la carpeta del proyecto
+4. Clic en **Finish**
+
+Tablas disponibles: `modelo` · `evento` · `signal` · `trade`
+
+> Los scripts de rentabilidad **no requieren ninguna clave de API**.  
+> El fichero `.env` solo es necesario para ejecutar el bot en vivo.
+
+---
+
+## Modelos de estrategia
+
+El sistema ejecuta cuatro modelos simultáneamente en modo simulación y compara su rendimiento:
+
+| ID | Nombre | Estado | Descripción |
+|----|--------|--------|-------------|
+| 1  | `conservador_filtrado` | pausado | EV+ con filtros estrictos: prob 30–70 %, edge ≥ 3 %, Kelly 25 % |
+| 2  | `baseline_ev_positivo` | **activo ★** | Captura toda señal con EV positivo, sin filtros de rango |
+| 3  | `agresivo_alto_edge` | pausado | Solo señales con edge > 5 %, sin filtro de probabilidad |
+| 4  | `kelly_variable` | pausado | Kelly dinámico: 25 % en extremos de probabilidad, 50 % en zona central |
+
+---
+
+## Documentación completa
+
+El README detallado con toda la arquitectura, configuración y comandos se encuentra en:
+
+```
+polymarket-bot-v2-refactor/README.md
+```
+
+Los documentos técnicos de cada sesión de desarrollo están en:
+
+```
+polymarket-bot-v2-refactor/docs/
+```
+
+---
+
+*Proyecto de Fin de Ciclo — Daniel Rey Rostro — 2026*
