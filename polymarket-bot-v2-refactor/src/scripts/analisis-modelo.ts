@@ -62,7 +62,7 @@ function pct(n: number, d: number) {
     return d === 0 ? 'n/a' : (n / d * 100).toFixed(1) + '%';
 }
 function usd(n: number) {
-    return (n >= 0 ? '+' : '') + '$' + Math.abs(n).toFixed(2);
+    return (n >= 0 ? '+$' : '-$') + Math.abs(n).toFixed(2);
 }
 function yieldStr(pnl: number, staked: number) {
     return staked === 0 ? 'n/a' : (pnl >= 0 ? '+' : '-') + (Math.abs(pnl) / staked * 100).toFixed(2) + '%';
