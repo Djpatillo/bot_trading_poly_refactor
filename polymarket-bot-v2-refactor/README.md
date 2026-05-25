@@ -164,22 +164,29 @@ ORDER BY m.id_modelo, t.tipo_orden;
 
 ## Análisis de rentabilidad por modelo
 
-El script `analisis-modelo.ts` genera el informe completo de un modelo: win rate, P&L, yield, métricas de señal (edge medio, EV medio, cuota media).
+### Resumen de todos los modelos de un vistazo
 
 ```bash
-# Modelo principal
+npx tsx src/scripts/resumen-modelos.ts
+```
+
+Muestra una tabla comparativa con todos los modelos: trades resueltos, win rate, capital apostado, P&L y yield. También informa de cuántos trades están pendientes de resultado y cuántos tienen datos anómalos.
+
+### Detalle completo de un modelo
+
+```bash
+# Por nombre
 npx tsx src/scripts/analisis-modelo.ts baseline_ev_positivo
-
-# Modelo paralelo
 npx tsx src/scripts/analisis-modelo.ts kelly_variable
+npx tsx src/scripts/analisis-modelo.ts conservador_filtrado
 
-# También por ID numérico
+# Por ID numérico
 npx tsx src/scripts/analisis-modelo.ts 1
 npx tsx src/scripts/analisis-modelo.ts 2
 ```
 
-El informe separa automáticamente dos filtros:
-- **Filtro 1** — excluye los 3 trades con datos anómalos (tokens erróneos detectados)
+Muestra win rate, P&L y yield desglosados por BUY/SELL, métricas de señal (edge medio, EV medio, cuota media) y break-even. El informe separa automáticamente:
+- **Filtro 1** — excluye los 3 trades con datos anómalos (pnl_simulado=NULL)
 - **Filtro 2** — incluye todos los trades resueltos
 
 ---
