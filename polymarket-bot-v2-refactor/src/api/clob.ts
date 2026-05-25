@@ -166,18 +166,23 @@ export async function executeMarketOrder(
         // Nota: En Polymarket, cuando vendes 'finalSize' tokens, te deshaces de exacta cantidad de tokens. 
     }
 
-    // 3. Logging Obligatorio del Estado de la Orden
-    console.log(`\n======================================================`);
-    console.log(`¡ORDEN REAL A PUNTO DE EJECUTARSE!`);
-    console.log(`   EV: ${(evPercentage * 100).toFixed(2)}%`);
-    console.log(`   Side: ${side}`);
-    console.log(`   Tokens Solicitados: ${size.toFixed(2)}`);
-    console.log(`   Tokens Finales: ${finalSize.toFixed(2)} ${sizeCapped ? '(REDUCIDO POR BANKROLL CAP)' : ''}`);
-    console.log(`   Inversión USD ($): $${investmentDollars.toFixed(2)}`);
-    console.log(`   Price/Token: $${price.toFixed(3)}`);
-    console.log(`   Token ID: ${tokenId}`);
-    console.log(`   Mode: ${DRY_RUN ? 'SIMULACIÓN (Dry-Run)' : 'REAL (Mainnet)'}`);
-    console.log(`======================================================\n`);
+    // 3. Logging del estado de la orden — diferenciado por modo
+    if (DRY_RUN) {
+        // Modo simulación: log compacto, sin alarma
+        console.log(`   📋 [SIMULACIÓN] ${side} $${investmentDollars.toFixed(2)} @ $${price.toFixed(3)} | EV: ${(evPercentage * 100).toFixed(2)}%${sizeCapped ? ' (cap bankroll)' : ''}`);
+    } else {
+        // Modo real: banner de advertencia visible
+        console.log(`\n======================================================`);
+        console.log(`🚨 ¡ORDEN REAL A PUNTO DE EJECUTARSE!`);
+        console.log(`   EV: ${(evPercentage * 100).toFixed(2)}%`);
+        console.log(`   Side: ${side}`);
+        console.log(`   Tokens Solicitados: ${size.toFixed(2)}`);
+        console.log(`   Tokens Finales: ${finalSize.toFixed(2)} ${sizeCapped ? '(REDUCIDO POR BANKROLL CAP)' : ''}`);
+        console.log(`   Inversión USD ($): $${investmentDollars.toFixed(2)}`);
+        console.log(`   Price/Token: $${price.toFixed(3)}`);
+        console.log(`   Token ID: ${tokenId}`);
+        console.log(`======================================================\n`);
+    }
 
     // 4. Confirmación Manual Obligatoria
     if (!DRY_RUN && REQUIRE_MANUAL_CONFIRMATION) {
@@ -193,7 +198,6 @@ export async function executeMarketOrder(
     // 5. Ejecución Bifurcada (Simulación vs Real)
     try {
         if (DRY_RUN) {
-            console.log(`[SIMULACIÓN] Guardando orden simulada en DB...`);
             const [tradeRecord] = await db.insert(trade).values({
                 id_signal: signalId,
                 tipo_orden: tipo_operacion,
@@ -201,7 +205,7 @@ export async function executeMarketOrder(
                 cuota_ejecutada: price,
             }).returning({ id_trade: trade.id_trade });
 
-            console.log(`[OK] Orden simulada #${tradeRecord.id_trade} registrada en trade`);
+            console.log(`   ✅ Trade simulado #${tradeRecord.id_trade} guardado en BD`);
         } else {
             console.log(`[🔥 ENVIANDO ORDEN A MAINNET] Ejecutando orden en Polymarket...`);
 
