@@ -1,7 +1,7 @@
 # Bot de Trading Cuantitativo — Polymarket
 
 **Autor:** Daniel Rey Rostro  
-**Proyecto:** Trabajo de Fin de Grado  
+**Proyecto:** Proyecto de Fin de Ciclo  
 **Versión:** 2.5 — Mayo 2026
 
 ---
@@ -200,8 +200,7 @@ npm start
 
 El autopilot gestiona un presupuesto de 15 llamadas diarias a The Odds API:
 - **08:30 ET** — escaneo maestro: construye el calendario del día
-- **T-58 min** (fútbol) — ventana post-alineaciones
-- **T-28 min** (NBA) — ventana post-deadline de lesiones
+- **Un único crono por partido:** T-58 min antes del inicio (fútbol) o T-28 min (NBA)
 - **Cada 5 min** — Sentinel gratuito: detecta movimientos de precio >4 % en Polymarket
 
 ### Actualizar resultados
@@ -291,4 +290,4 @@ The Odds API (Pinnacle)
 
 ---
 
-*Trabajo de Fin de Grado — Daniel Rey Rostro — 2026*
+*Proyecto de Fin de Ciclo — Daniel Rey Rostro — 2026*
