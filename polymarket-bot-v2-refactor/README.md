@@ -24,6 +24,44 @@ Todo opera en **modo simulación** (`DRY_RUN=true`): no se mueve dinero real sal
 
 ---
 
+## Inicio rápido — guía para el evaluador
+
+### Paso 1 — Requisitos
+
+- **Node.js v18+** → [nodejs.org](https://nodejs.org) (descargar e instalar)
+- **Git** → [git-scm.com](https://git-scm.com) (para clonar el repositorio)
+
+### Paso 2 — Clonar e instalar
+
+```bash
+git clone https://github.com/Djpatillo/bot_trading_poly_refactor.git
+cd bot_trading_poly_refactor/polymarket-bot-v2-refactor
+npm install
+```
+
+### Paso 3 — Consultar la rentabilidad
+
+**Resumen de todos los modelos:**
+```bash
+npx tsx src/scripts/resumen-modelos.ts
+```
+
+**Detalle de un modelo concreto:**
+```bash
+npx tsx src/scripts/analisis-modelo.ts baseline_ev_positivo
+npx tsx src/scripts/analisis-modelo.ts kelly_variable
+npx tsx src/scripts/analisis-modelo.ts conservador_filtrado
+```
+
+### Paso 4 — Explorar la base de datos (opcional)
+
+Abre `polymarket_bot.sqlite` con **DBeaver Community** → [instrucciones detalladas más abajo](#ver-los-datos-dbeaver)
+
+> Los scripts de rentabilidad no requieren ninguna clave de API.  
+> El fichero `.env` solo es necesario para ejecutar el bot en vivo.
+
+---
+
 ## Estructura del proyecto
 
 ```
@@ -40,7 +78,8 @@ src/
 │   ├── schema.ts          # Esquema SQLite v5 (4 tablas)
 │   └── index.ts           # Conexión a la base de datos
 ├── scripts/
-│   ├── analisis-modelo.ts # Análisis de rentabilidad por modelo ← usar esto
+│   ├── resumen-modelos.ts # ← Rentabilidad comparativa de todos los modelos
+│   ├── analisis-modelo.ts # ← Detalle completo de un modelo
 │   └── fetch-results.ts   # Actualiza resultados desde ESPN / The Odds API
 ├── orchestrator.ts        # Ciclo principal de escaneo multi-deporte
 ├── autopilot.ts           # Scheduler automático con presupuesto de API
