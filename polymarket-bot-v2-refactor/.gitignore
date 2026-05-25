@@ -5,10 +5,15 @@ node_modules/
 .env
 .env.local
 
-# Base de datos local (Data Lake)
-*.sqlite
+# Base de datos — solo se versiona el fichero principal
+polymarket_bot_backup*.sqlite
+*.sqlite-shm
+*.sqlite-wal
 *.sqlite3
 *.db
+
+# Exports generados
+*.xlsx
 
 # Logs y builds
 dist/
