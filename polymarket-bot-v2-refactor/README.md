@@ -24,14 +24,14 @@ Todo opera en **modo simulación** (`DRY_RUN=true`): no se mueve dinero real sal
 
 ---
 
-## Inicio rápido — guía para el evaluador
+## Inicio rápido
 
-### Paso 1 — Requisitos
+### 1. Requisitos
 
-- **Node.js v18+** → [nodejs.org](https://nodejs.org) (descargar e instalar)
-- **Git** → [git-scm.com](https://git-scm.com) (para clonar el repositorio)
+- **Node.js v18+** → [nodejs.org](https://nodejs.org)
+- **Git** → [git-scm.com](https://git-scm.com)
 
-### Paso 2 — Clonar e instalar
+### 2. Clonar e instalar
 
 ```bash
 git clone https://github.com/Djpatillo/bot_trading_poly_refactor.git
@@ -39,222 +39,183 @@ cd bot_trading_poly_refactor/polymarket-bot-v2-refactor
 npm install
 ```
 
-### Paso 3 — Consultar la rentabilidad
+### 3. Preparar la base de datos de ejemplo
 
-**Resumen de todos los modelos:**
+El repositorio incluye `polymarket_bot_example.sqlite` con datos representativos. Los scripts de análisis y el bot esperan un fichero llamado `polymarket_bot.sqlite`, así que hay que copiarlo:
+
 ```bash
-npx tsx src/scripts/resumen-modelos.ts
+# Linux / macOS
+cp polymarket_bot_example.sqlite polymarket_bot.sqlite
+
+# Windows (PowerShell)
+Copy-Item polymarket_bot_example.sqlite polymarket_bot.sqlite
 ```
 
-**Detalle de un modelo concreto:**
+> Para ejecutar el bot en vivo (recogiendo datos propios), crear primero el `.env` tal como se indica en la sección [Configuración](#configuración-env) y el fichero se generará automáticamente al arrancar.
+
+### 4. Consultar la rentabilidad
+
 ```bash
+# Tabla comparativa de todos los modelos
+npx tsx src/scripts/resumen-modelos.ts
+
+# Detalle de un modelo concreto
 npx tsx src/scripts/analisis-modelo.ts baseline_ev_positivo
 npx tsx src/scripts/analisis-modelo.ts kelly_variable
 npx tsx src/scripts/analisis-modelo.ts conservador_filtrado
 ```
-
-### Paso 4 — Explorar la base de datos (opcional)
-
-Abre `polymarket_bot.sqlite` con **DBeaver Community** → [instrucciones detalladas más abajo](#ver-los-datos-dbeaver)
-
-> Los scripts de rentabilidad no requieren ninguna clave de API.  
-> El fichero `.env` solo es necesario para ejecutar el bot en vivo.
 
 ---
 
 ## Estructura del proyecto
 
 ```
-src/
-├── api/
-│   ├── theoddsapi.ts      # Cliente The Odds API — oráculo Pinnacle
-│   ├── gamma.ts           # Cliente Polymarket Gamma — obtiene mercados activos
-│   └── clob.ts            # Cliente Polymarket CLOB — ejecución de órdenes
-├── config/
-│   └── filters.ts         # Filtros de calidad, Kelly, configuración de deportes
-├── core/
-│   └── analyzer.ts        # Cálculo de EV, Kelly fraccional, persistencia en BD
-├── db/
-│   ├── schema.ts          # Esquema SQLite v5 (4 tablas)
-│   └── index.ts           # Conexión a la base de datos
-├── scripts/
-│   ├── resumen-modelos.ts # ← Rentabilidad comparativa de todos los modelos
-│   ├── analisis-modelo.ts # ← Detalle completo de un modelo
-│   └── fetch-results.ts   # Actualiza resultados desde ESPN / The Odds API
-├── orchestrator.ts        # Ciclo principal de escaneo multi-deporte
-├── autopilot.ts           # Scheduler automático con presupuesto de API
-├── check.ts               # Diagnóstico de balance en Polygon L2
-├── approve.ts             # Aprobación de allowance USDC.e on-chain
-├── test-theoddsapi.ts     # Test de conexión con Pinnacle
-└── test-analyzer.ts       # Test del cerebro cuantitativo
-
-polymarket_bot.sqlite      # Base de datos con todos los datos reales
-docs/                      # Documentos técnicos de cada sesión de desarrollo
+polymarket-bot-v2-refactor/
+├── src/
+│   ├── api/
+│   │   ├── theoddsapi.ts       # Cliente The Odds API — oráculo Pinnacle
+│   │   ├── gamma.ts            # Cliente Polymarket Gamma — descubre mercados activos
+│   │   └── clob.ts             # Cliente Polymarket CLOB — ejecución de órdenes
+│   ├── config/
+│   │   └── filters.ts          # Filtros de calidad, Kelly y configuración de deportes
+│   ├── core/
+│   │   └── analyzer.ts         # Cálculo de EV, Kelly fraccional y persistencia en BD
+│   ├── db/
+│   │   ├── schema.ts           # Esquema SQLite (4 tablas: modelo, evento, signal, trade)
+│   │   └── index.ts            # Conexión a la base de datos
+│   ├── scripts/
+│   │   ├── resumen-modelos.ts  # Rentabilidad comparativa de todos los modelos
+│   │   ├── analisis-modelo.ts  # Detalle completo de un modelo
+│   │   └── fetch-results.ts    # Actualiza resultados desde ESPN / The Odds API
+│   ├── orchestrator.ts         # Ciclo principal de escaneo multi-deporte
+│   ├── autopilot.ts            # Scheduler automático con presupuesto de API
+│   ├── approve.ts              # Aprobación de allowance USDC.e on-chain (solo trading real)
+│   ├── check.ts                # Diagnóstico de balance en Polygon L2 (solo trading real)
+│   ├── test-theoddsapi.ts      # Test de conexión con el oráculo Pinnacle
+│   └── test-analyzer.ts        # Test del módulo de cálculo EV + Kelly
+├── docs/                       # Documentos técnicos de cada sesión de desarrollo
+├── polymarket_bot_example.sqlite  # Base de datos de ejemplo con estructura completa
+├── .env.example                # Plantilla de configuración
+├── drizzle.config.ts           # Configuración del ORM
+├── package.json
+└── tsconfig.json
 ```
 
 ---
 
 ## Modelos de estrategia
 
-El sistema funciona con dos modelos simultáneos que compiten por las mismas señales:
+El sistema ejecuta cuatro modelos en paralelo durante cada ciclo de escaneo. Todos evalúan las mismas señales con parámetros distintos y registran sus decisiones de forma independiente en la base de datos:
 
-| ID | Nombre | Estado | Edge mín | Kelly | Cap bankroll |
-|----|--------|--------|----------|-------|-------------|
-| 1  | `baseline_ev_positivo` | **activo ★** | 0 % (todo EV+) | 50 % | sin límite |
-| 2  | `kelly_variable` | pausado | 2 % (zona central) / 5 % (extremos) | 50 % / 25 % | 3 % |
+| ID | Nombre | Estado | Edge mín | Kelly | Rango prob |
+|----|--------|--------|----------|-------|------------|
+| 1  | `conservador_filtrado` | pausado | 2.5 % | 50 % | 19–81 % |
+| 2  | `baseline_ev_positivo` | **activo ★** | 0 % (todo EV+) | 50 % | sin límite |
+| 3  | `agresivo_alto_edge` | pausado | 5 % | 50 % | sin límite |
+| 4  | `kelly_variable` | pausado | 2 % central / 5 % extremo | 50 % / 25 % | 19–81 % / resto |
 
-- **`baseline_ev_positivo`** captura todas las señales con valor esperado positivo. Es el modelo principal que ejecuta en real (cuando `DRY_RUN=false`).  
-- **`kelly_variable`** aplica un Kelly diferente según si la probabilidad está en zona central (19–81 %) o extrema. Corre en paralelo como *shadow trade* para comparar estrategias.
-
----
-
-## Requisitos previos
-
-- **Node.js** v18 o superior → [nodejs.org](https://nodejs.org)
-- **DBeaver Community** (para explorar la base de datos) → [dbeaver.io/download](https://dbeaver.io/download/)
-
----
-
-## Instalación
-
-```bash
-# 1. Clonar el repositorio
-git clone https://github.com/Djpatillo/bot_trading_poly_refactor.git
-cd bot_trading_poly_refactor/polymarket-bot-v2-refactor
-
-# 2. Instalar dependencias
-npm install
-
-# 3. Crear fichero de configuración
-cp .env.example .env
-```
+- **`baseline_ev_positivo`** es el modelo activo: ejecutaría órdenes reales con `DRY_RUN=false`.
+- Los modelos pausados generan *shadow trades* en la BD para análisis comparativo sin ejecutar en real.
+- `kelly_variable` es el único con Kelly fraccional diferenciado según la zona de probabilidad.
 
 ---
 
 ## Configuración (.env)
 
-Abre el fichero `.env` y rellena los siguientes valores:
+Copiar `.env.example` como `.env` y rellenar los valores:
 
 ```env
-# ── The Odds API ──────────────────────────────────────────────────────────────
-# Clave de acceso al oráculo Pinnacle.
+# ── The Odds API ───────────────────────────────────────────
 # Obtener en: https://the-odds-api.com  (plan gratuito: 500 peticiones/mes)
-THE_ODDS_API_KEY="PEDIR_AL_AUTOR"
+THE_ODDS_API_KEY=""
 
-# ── Wallet Polygon (solo necesaria para trading real) ─────────────────────────
-# Dejar vacío para modo simulación. Nunca compartir esta clave.
-PRIVATE_KEY=""
-
-# ── Modo de operación ─────────────────────────────────────────────────────────
+# ── Modo de operación ──────────────────────────────────────
 DRY_RUN=true             # true = simulación (sin dinero real)
-ENABLE_TRADING=false     # segundo seguro; debe ser true para ejecutar en real
+ENABLE_TRADING=false     # segundo seguro; dejar en false para paper trading
 MAX_BANKROLL=100         # bankroll simulado en USD
-
-# ── Circuit breaker ───────────────────────────────────────────────────────────
 MAX_API_CALLS_PER_DAY=15 # límite diario de llamadas a The Odds API
+
+# ── Wallet Polygon (solo necesaria para trading real) ───────
+PRIVATE_KEY=""           # dejar vacío para modo simulación
 ```
 
-> **Nota para los profesores:** la clave `THE_ODDS_API_KEY` la proporciona el autor.  
-> Para revisar la base de datos y ejecutar los scripts de análisis **no es necesaria** ninguna clave.
-
----
-
-## Ver los datos: DBeaver
-
-La base de datos `polymarket_bot.sqlite` contiene todos los trades simulados registrados por el sistema.
-
-### Pasos para abrirla con DBeaver
-
-1. Descarga e instala **DBeaver Community** desde [dbeaver.io/download](https://dbeaver.io/download/)
-2. Abre DBeaver → menú **Database → New Database Connection**
-3. Selecciona **SQLite** → clic en *Next*
-4. En el campo **Path**, haz clic en *Browse* y navega hasta el fichero `polymarket_bot.sqlite` dentro del proyecto
-5. Clic en **Finish**
-
-### Tablas disponibles
-
-| Tabla | Descripción |
-|-------|-------------|
-| `modelo` | Los dos modelos de estrategia y su configuración |
-| `evento` | Partidos registrados (equipo local, visitante, fecha, resultado) |
-| `signal` | Señales detectadas: probabilidad Pinnacle, precio Polymarket, EV, Kelly |
-| `trade` | Trades ejecutados: tipo (BUY/SELL), stake, cuota, resultado, P&L simulado |
-
-### Consulta de ejemplo
-
-```sql
--- Resumen de resultados por modelo
-SELECT
-    m.nombre_estrategia,
-    t.tipo_orden,
-    COUNT(*)                                              AS trades,
-    SUM(CASE WHEN t.estado_posicion = 'win' THEN 1 ELSE 0 END) AS wins,
-    ROUND(SUM(t.pnl_simulado), 2)                         AS pnl_total
-FROM trade t
-JOIN signal s ON t.id_signal = s.id_signal
-JOIN modelo m ON s.id_modelo = m.id_modelo
-WHERE t.estado_posicion IS NOT NULL
-  AND t.pnl_simulado   IS NOT NULL
-GROUP BY m.nombre_estrategia, t.tipo_orden
-ORDER BY m.id_modelo, t.tipo_orden;
-```
-
----
-
-## Análisis de rentabilidad por modelo
-
-### Resumen de todos los modelos de un vistazo
-
-```bash
-npx tsx src/scripts/resumen-modelos.ts
-```
-
-Muestra una tabla comparativa con todos los modelos: trades resueltos, win rate, capital apostado, P&L y yield. También informa de cuántos trades están pendientes de resultado y cuántos tienen datos anómalos.
-
-### Detalle completo de un modelo
-
-```bash
-# Por nombre
-npx tsx src/scripts/analisis-modelo.ts baseline_ev_positivo
-npx tsx src/scripts/analisis-modelo.ts kelly_variable
-npx tsx src/scripts/analisis-modelo.ts conservador_filtrado
-
-# Por ID numérico
-npx tsx src/scripts/analisis-modelo.ts 1
-npx tsx src/scripts/analisis-modelo.ts 2
-```
-
-Muestra win rate, P&L y yield desglosados por BUY/SELL, métricas de señal (edge medio, EV medio, cuota media) y break-even. El informe separa automáticamente:
-- **Filtro 1** — excluye los 3 trades con datos anómalos (pnl_simulado=NULL)
-- **Filtro 2** — incluye todos los trades resueltos
+> Los scripts de análisis de rentabilidad **no requieren ninguna clave**. Solo se necesita `THE_ODDS_API_KEY` para ejecutar el bot en vivo.
 
 ---
 
 ## Ejecutar el bot
 
-### Escaneo único (una ejecución sobre todos los deportes activos)
+### Modo manual — un único ciclo de escaneo
+
+Ejecuta un escaneo completo sobre todos los deportes activos y termina:
 
 ```bash
 npx tsx src/orchestrator.ts
 ```
 
-### Autopilot — scheduler automático
+Requiere `THE_ODDS_API_KEY` configurada en `.env`.
+
+### Modo autopilot — scheduler automático
 
 ```bash
 npm start
 ```
 
-El autopilot gestiona un presupuesto de 15 llamadas diarias a The Odds API:
-- **08:30 ET** — escaneo maestro: construye el calendario del día
-- **Un único crono por partido:** T-58 min antes del inicio (fútbol) o T-28 min (NBA)
-- **Cada 5 min** — Sentinel gratuito: detecta movimientos de precio >4 % en Polymarket
+El autopilot gestiona un presupuesto de **15 llamadas diarias** a The Odds API:
 
-### Actualizar resultados
+| Hora / Evento | Acción |
+|---------------|--------|
+| 08:30 ET | Escaneo maestro: construye el calendario del día para todos los deportes activos |
+| T-58 min (fútbol) | Ventana óptima: Pinnacle ya ha repreciado tras conocerse las alineaciones |
+| T-28 min (NBA) | Ventana óptima: post-deadline de lesiones y warm-up confirmado |
+| Cada 5 min | Sentinel gratuito: detecta movimientos de precio > 4 % en Polymarket |
 
-Una vez finalizado un partido, este script consulta ESPN y The Odds API para registrar el resultado en la base de datos:
+### Actualizar resultados de partidos
 
 ```bash
 npx tsx src/scripts/fetch-results.ts
+```
+
+Consulta ESPN y The Odds API para registrar el resultado real de los partidos pendientes y calcular el P&L definitivo de cada trade.
+
+---
+
+## Explorar los datos: DBeaver
+
+**DBeaver Community** es un cliente SQL gratuito que permite explorar la base de datos visualmente.
+
+1. Descargar e instalar desde [dbeaver.io/download](https://dbeaver.io/download/)
+2. Abrir DBeaver → **Database → New Database Connection → SQLite**
+3. En el campo **Path**, clic en *Browse* y seleccionar `polymarket_bot.sqlite`
+4. Clic en **Finish**
+
+### Tablas disponibles
+
+| Tabla | Descripción |
+|-------|-------------|
+| `modelo` | Los cuatro modelos de estrategia con su configuración y estado |
+| `evento` | Partidos registrados: equipos, fecha y resultado real |
+| `signal` | Data lake: todas las lecturas del mercado (hayan generado trade o no) |
+| `trade` | Operaciones ejecutadas: tipo (BUY/SELL), stake, cuota, resultado y P&L |
+
+### Consulta SQL de referencia
+
+```sql
+-- Rentabilidad por modelo y tipo de operación
+SELECT
+    m.nombre_estrategia,
+    t.tipo_orden,
+    COUNT(*)                                                        AS trades,
+    SUM(CASE WHEN t.estado_posicion = 'win' THEN 1 ELSE 0 END)     AS wins,
+    ROUND(SUM(t.cantidad_simulada), 2)                              AS staked_usd,
+    ROUND(SUM(t.pnl_simulado), 2)                                   AS pnl_usd,
+    ROUND(100.0 * SUM(t.pnl_simulado) / SUM(t.cantidad_simulada), 2) AS yield_pct
+FROM trade t
+JOIN signal s ON t.id_signal = s.id_signal
+JOIN modelo m ON s.id_modelo = m.id_modelo
+WHERE t.pnl_simulado IS NOT NULL
+GROUP BY m.nombre_estrategia, t.tipo_orden
+ORDER BY m.id_modelo, t.tipo_orden;
 ```
 
 ---
@@ -262,10 +223,10 @@ npx tsx src/scripts/fetch-results.ts
 ## Tests de conexión
 
 ```bash
-# Verificar conexión con el oráculo Pinnacle
+# Verificar conexión con el oráculo Pinnacle (requiere THE_ODDS_API_KEY en .env)
 npx tsx src/test-theoddsapi.ts
 
-# Verificar el cerebro cuantitativo (EV + Kelly)
+# Verificar el módulo de cálculo EV + Kelly (sin claves)
 npx tsx src/test-analyzer.ts
 ```
 
@@ -285,7 +246,7 @@ npx tsx src/test-analyzer.ts
 
 ## Documentos técnicos
 
-Cada sesión de desarrollo tiene su propio documento en `docs/` con la motivación técnica de cada decisión. Útiles para entender la evolución del sistema:
+Cada sesión de desarrollo tiene su propio documento en `docs/` con la motivación técnica de cada decisión:
 
 | Fichero | Contenido |
 |---------|-----------|
@@ -294,7 +255,9 @@ Cada sesión de desarrollo tiene su propio documento en `docs/` con la motivaci�
 | `docs/sesion-19-abril-2026.md` | Deduplicación playoffs, ventanas T-28/T-58 |
 | `docs/sesion-20-abril-2026.md` | Multi-modelo, edge vs bestAsk, liquidez |
 | `docs/sesion-25-abril-2026.md` | Rediseño tabla trades, rangos ampliados |
-| `docs/sesion-27-abril-2026.md` | Consolidación a 2 modelos (baseline + kelly) |
+| `docs/sesion-27-abril-2026.md` | Consolidación de modelos operativos |
+| `docs/sesion-14-mayo-2026.md` | Migración a schema v5, scripts de análisis |
+| `docs/sesion-25-mayo-2026.md` | Limpieza de código, preparación para presentación |
 
 ---
 
@@ -302,36 +265,32 @@ Cada sesión de desarrollo tiene su propio documento en `docs/` con la motivaci�
 
 ```
 The Odds API (Pinnacle)
-        │
-        │  prob_pinnacle
+        │  prob_pinnacle (vig-free)
         ▼
   Orquestador ──── Polymarket Gamma ──── lista de mercados activos
         │                 │
-        │          bestAsk / bestBid
+        │          bestAsk / bestBid (CLOB orderbook)
         │
         ▼
-  ┌─────────────────────────────────────┐
-  │  Por cada partido × modelo activo   │
-  │                                     │
-  │  edge = prob_pinnacle − bestAsk     │
-  │  ¿edge ≥ umbral_modelo?             │
-  │  ¿prob en rango modelo?             │
-  │  ¿liquidez ≥ mínimo?               │
-  │  ¿ya hay posición abierta?         │
-  └─────────────────────────────────────┘
-        │ pasa filtros
+  ┌──────────────────────────────────────────┐
+  │  Por cada partido × modelo no archivado  │
+  │                                          │
+  │  edge = prob_pinnacle − bestAsk          │
+  │  ¿edge ≥ umbral_modelo?                  │
+  │  ¿prob en rango del modelo?              │
+  │  ¿liquidez ≥ mínimo?                    │
+  │  ¿ya hay posición abierta en este mkt?  │
+  └──────────────────────────────────────────┘
+        │ pasa todos los filtros
         ▼
   Kelly fraccional → stake calculado
         │
         ▼
-  ┌────────────────────────┐
-  │  DRY_RUN = true        │  → registra en BD como trade simulado
-  │  DRY_RUN = false       │  → envía orden real al CLOB de Polymarket
-  └────────────────────────┘
+  DRY_RUN=true  → trade simulado en BD (sin dinero real)
+  DRY_RUN=false → orden real enviada al CLOB de Polymarket
         │
         ▼
-  Base de datos SQLite
-  (modelo / evento / signal / trade)
+  SQLite: modelo / evento / signal / trade
 ```
 
 ---
