@@ -39,19 +39,16 @@ cd bot_trading_poly_refactor/polymarket-bot-v2-refactor
 npm install
 ```
 
-### 3. Preparar la base de datos de ejemplo
+### 3. Crear la base de datos
 
-El repositorio incluye `polymarket_bot_example.sqlite` con datos representativos. Los scripts de análisis y el bot esperan un fichero llamado `polymarket_bot.sqlite`, así que hay que copiarlo:
+Crear el esquema y cargar los modelos de estrategia (solo la primera vez):
 
 ```bash
-# Linux / macOS
-cp polymarket_bot_example.sqlite polymarket_bot.sqlite
-
-# Windows (PowerShell)
-Copy-Item polymarket_bot_example.sqlite polymarket_bot.sqlite
+npx drizzle-kit push        # crea polymarket_bot.sqlite con las 4 tablas
+npx tsx src/db/seed.ts      # inserta los 4 modelos de estrategia
 ```
 
-> Para ejecutar el bot en vivo (recogiendo datos propios), crear primero el `.env` tal como se indica en la sección [Configuración](#configuración-env) y el fichero se generará automáticamente al arrancar.
+> A partir de aquí el bot popula la BD automáticamente con señales y trades en cada ciclo de escaneo.
 
 ### 4. Consultar la rentabilidad
 
@@ -94,7 +91,6 @@ polymarket-bot-v2-refactor/
 │   ├── test-theoddsapi.ts      # Test de conexión con el oráculo Pinnacle
 │   └── test-analyzer.ts        # Test del módulo de cálculo EV + Kelly
 ├── docs/                       # Documentos técnicos de cada sesión de desarrollo
-├── polymarket_bot_example.sqlite  # Base de datos de ejemplo con estructura completa
 ├── .env.example                # Plantilla de configuración
 ├── drizzle.config.ts           # Configuración del ORM
 ├── package.json

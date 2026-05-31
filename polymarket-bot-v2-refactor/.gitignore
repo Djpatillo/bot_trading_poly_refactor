@@ -5,9 +5,8 @@ node_modules/
 .env
 .env.local
 
-# Base de datos — el fichero con datos reales no se versiona
-polymarket_bot.sqlite
-polymarket_bot_backup*.sqlite
+# Base de datos
+*.sqlite
 *.sqlite-shm
 *.sqlite-wal
 *.sqlite3
