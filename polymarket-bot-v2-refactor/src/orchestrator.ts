@@ -365,7 +365,7 @@ export async function runOrchestratorCycle(targetSport?: SportConfig, targetEven
                         // Generar señal y ejecutar trade para cada modelo
                         for (const modeloRow of todosLosModelos) {
                             const isActiveModel = modeloRow.estado === 'activo';
-                            const canExecuteTrade = isDryRun || isActiveModel;
+                            const canExecuteTrade = isActiveModel; // pausado = solo señal, nunca trade
                             const kellyParams = getKellyParamsForModel(modeloRow.config, target.prob);
                             const kellyForModel = calculateKelly(target.prob, ob.midpoint, kellyParams.fraction, kellyParams.maxPositionPercent);
 
